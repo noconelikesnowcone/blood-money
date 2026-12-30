@@ -19,6 +19,8 @@ pub enum Msg {
     SaveAccount
     Void { id: i64 }
     GoAdd
+    Journal { value: str }
+    SaveJournal
 }
 
 pub struct Model {
@@ -40,101 +42,147 @@ pub struct Model {
     pub sample: bool = false
     pub today: str = "2026-12-29"
     pub dirty: bool = false
+    pub journal: str = ""
+    pub journal_draft: str = ""
+    pub notes_doc: Option<ui.SharedDocument> = .None
+    pub notes_pane: Option<ui.authority.Owner> = .None
+}
+
+priv fn open_notes(move text: str) -> (Option<ui.SharedDocument>, Option<ui.authority.Owner>) {
+    let .Some(doc) = ui.SharedDocument.new(ui.key("notes"), text, ui.doc.HistoryLimit {}, 2) else {
+        return (.None, .None)
+    }
+    let .Some(pane) = doc.mount(ui.key("notes-pane"), 1) else {
+        return (.Some(doc), .None)
+    }
+    (.Some(doc), .Some(pane))
+}
+
+priv fn journal_seed(sample: bool) -> str {
+    if sample {
+        "Paycheck, rent, and savings."
+    } else {
+        "Ledger notes."
+    }
 }
 
 pub fn boot(today: str, move ledger: Ledger, sample: bool) -> Model {
+    let journal = journal_seed(sample)
+    let (notes_doc, notes_pane) = open_notes(journal.clone())
     Model {
         ledger
         date: today.clone()
         today: today.clone()
         sample
         status: if sample { "Sample ledger loaded. " } else { "" }
+        journal: journal.clone()
+        journal_draft: journal
+        notes_doc
+        notes_pane
     }
+}
+
+priv fn pad(text: str) -> str {
+    let out = text.clone()
+    out.push(" ")
+    out
 }
 
 pub fn boot_sample(today: str) -> Model {
     boot(today, seed_sample(today), true)
 }
 
+priv fn palette() -> serumui.Palette {
+    serumui.palette(ui.tokens.Theme.Dark, .CrimsonNocturne)
+}
+
+priv fn tab_width(v: ui.View<Msg>) -> f32 {
+    let w = v.vp().w - 32.0
+    if w < 280.0 { 280.0 } else { w }
+}
+
 pub fn draw(s: Model, mut v: ui.View<Msg>) {
-    let theme = ui.tokens.Theme.Dark
-    let t = ui.Theme.dark()
-    let root_st = v.style(ui.Style { pad: ui.Insets.all(16.0), bg: .Some(t.bg) })
+    let p = palette()
+    let root_st = v.style(ui.Style { pad: ui.Insets.all(16.0), bg: .Some(p.bg) })
+    let tabs_w = tab_width(v)
     v.col("root", ui.Box { gap: 12.0, h: .Fill, style: root_st }) { mut v =>
-        draw_header(s, mut v, theme)
-        ui.kit.tabs(mut v, "tabs", ["Overview ", "Ledger ", "Accounts ", "Add "], s.tab, .Underline, theme, { i => Msg.Tab { ix: i } })
+        draw_header(s, mut v, p)
+        serumui.components.tabs(mut v, "tabs", ["Overview", "Ledger", "Accounts", "Add", "Notes"], s.tab, tabs_w, p, { i => Msg.Tab { ix: i } })
         v.scroll("body-${s.tab}", ui.Box { h: .Fill, gap: 12.0 }) { mut v =>
             match s.tab {
-                1 => draw_ledger(s, mut v, theme)
-                2 => draw_accounts(s, mut v, theme)
-                3 => draw_add(s, mut v, theme)
-                _ => draw_overview(s, mut v, theme)
+                1 => draw_ledger(s, mut v, p)
+                2 => draw_accounts(s, mut v, p)
+                3 => draw_add(s, mut v, p)
+                4 => draw_notes(s, mut v, p)
+                _ => draw_overview(s, mut v, p)
             }
         }
     }
 }
 
-priv fn draw_header(s: Model, mut v: ui.View<Msg>, theme: ui.tokens.Theme) {
-    let t = ui.Theme.dark()
+priv fn draw_header(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
     v.row("header", ui.Box { h: .Hug, gap: 10.0, align: .Center }) { mut v =>
         v.col("brand", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
-            let title_st = v.style(ui.Style.plain().with_font(ui.Font.sized(22.0, ui.FACE_SEMIBOLD)).with_color(t.text))
+            let title_st = v.style(ui.Style { font: ui.Font.sized(22.0, ui.FACE_SEMIBOLD), color: .Some(p.text) })
             v.text("title", "Blood Money ", title_st)
-            let sub_st = v.style(ui.Style.plain().with_font(ui.Font.sized(12.0, ui.FACE_REGULAR)).with_color(t.muted))
+            let sub_st = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(p.muted) })
             v.text("subtitle", "Track accounts, spending, and transfers. ", sub_st)
         }
-        ui.kit.badge(mut v, "worth", "${format_cents(net_worth(s.ledger))} ", .Ok, theme)
+        serumui.components.badge(mut v, "worth", pad(format_cents(net_worth(s.ledger))), .Ok, p)
     }
     if s.sample {
-        ui.kit.callout(mut v, "sample", .Info, "Sample data ", "Starter ledger so the overview is usable. ", theme)
+        let note_st = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(p.muted) })
+        v.text("sample", "Sample ledger loaded so the overview is usable. ", note_st)
     }
     if !s.error.is_empty() {
-        ui.kit.callout(mut v, "error", .Danger, "Could not save ", s.error, theme)
+        let err_st = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_MEDIUM), color: .Some(p.danger) })
+        v.text("error", pad(s.error), err_st)
     } else if !s.status.is_empty() {
-        ui.kit.callout(mut v, "status", .Ok, "Ledger ", s.status, theme)
+        let ok_st = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(p.ok) })
+        v.text("status", pad(s.status), ok_st)
     }
 }
 
-priv fn draw_overview(s: Model, mut v: ui.View<Msg>, theme: ui.tokens.Theme) {
+priv fn draw_overview(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
     let month = month_prefix(s.today)
     let spend = month_spend(s.ledger, month)
     let income = month_income(s.ledger, month)
-    ui.kit.card_titled(mut v, "month", "This month ", month, .Elevated, theme) { mut v =>
-        metric_row(mut v, "income", "Income ", "${format_cents(income)} ")
-        metric_row(mut v, "spend", "Spending ", "${format_cents(spend)} ")
-        metric_row(mut v, "left", "Left after spending ", "${format_cents(income - spend)} ")
+    serumui.components.card(mut v, "month", "This month ", month, p) { mut v =>
+        metric_row(mut v, "income", "Income ", pad(format_cents(income)), p)
+        metric_row(mut v, "spend", "Spending ", pad(format_cents(spend)), p)
+        metric_row(mut v, "left", "Left after spending ", pad(format_cents(income - spend)), p)
     }
-    ui.kit.card_titled(mut v, "cats", "Spending by category ", "This month ", .Default, theme) { mut v =>
+    serumui.components.card(mut v, "cats", "Spending by category ", "This month ", p) { mut v =>
         let rows = category_spend(s.ledger, month)
         if rows.is_empty() {
-            ui.kit.empty_state(mut v, "no-spend", "·", "No spending yet", "Add a purchase to see where the month is going.", "Add entry ", theme, .Some(.GoAdd))
+            serumui.components.empty_state(mut v, "no-spend", "No spending yet ", "Add a purchase to see where the month is going. ", p, .GoAdd, "Add entry ")
         } else {
             for i in 0..rows.len() {
                 v.row_ix(i, ui.Box { h: .Hug, gap: 8.0, align: .Center }) { mut v =>
-                    metric_label(mut v, "name", "${rows[i].0} ")
-                    metric_value(mut v, "amt", "${format_cents(rows[i].1)} ")
+                    metric_label(mut v, "name", pad(rows[i].0), p)
+                    metric_value(mut v, "amt", pad(format_cents(rows[i].1)), p)
                 }
             }
         }
     }
-    ui.kit.card_titled(mut v, "accts", "Accounts ", "Current balances ", .Default, theme) { mut v =>
+    serumui.components.card(mut v, "accts", "Accounts ", "Current balances ", p) { mut v =>
         if s.ledger.accounts.is_empty() {
-            ui.kit.empty_state(mut v, "no-acct", "·", "No accounts yet", "Add checking, cash, or savings to start tracking.", "Add account ", theme, .Some(.Tab { ix: 2 }))
+            serumui.components.empty_state(mut v, "no-acct", "No accounts yet ", "Add checking, cash, or savings to start tracking. ", p, .Tab { ix: 2 }, "Add account ")
         } else {
             for i in 0..s.ledger.accounts.len() {
                 let a = s.ledger.accounts[i].clone()
                 v.row_ix(i, ui.Box { h: .Hug, gap: 8.0, align: .Center }) { mut v =>
-                    metric_label(mut v, "name", "${a.name} · ${kind_label(a.kind)} ")
-                    metric_value(mut v, "amt", "${format_cents(account_balance(s.ledger, a.id))} ")
+                    metric_label(mut v, "name", "${a.name} · ${kind_label(a.kind)} ", p)
+                    metric_value(mut v, "amt", pad(format_cents(account_balance(s.ledger, a.id))), p)
                 }
             }
         }
     }
 }
 
-priv fn draw_ledger(s: Model, mut v: ui.View<Msg>, theme: ui.tokens.Theme) {
+priv fn draw_ledger(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
     if live_entry_count(s.ledger) == 0 && s.ledger.entries.is_empty() {
-        ui.kit.empty_state(mut v, "empty-ledger", "·", "No entries yet", "Record a paycheck, a bill, or a transfer between accounts.", "Add entry ", theme, .Some(.GoAdd))
+        serumui.components.empty_state(mut v, "empty-ledger", "No entries yet ", "Record a paycheck, a bill, or a transfer between accounts. ", p, .GoAdd, "Add entry ")
         return
     }
     let i = s.ledger.entries.len()
@@ -142,101 +190,121 @@ priv fn draw_ledger(s: Model, mut v: ui.View<Msg>, theme: ui.tokens.Theme) {
         i -= 1
         let e = s.ledger.entries[i].clone()
         let key = "entry-${e.id}"
-        ui.kit.card(mut v, key, 12.0, 6.0, 8.0, theme) { mut v =>
-            v.row("top", ui.Box { h: .Hug, gap: 8.0, align: .Center }) { mut v =>
-                metric_label(mut v, "payee", "${e.payee} ")
-                metric_value(mut v, "amt", "${signed_amount(e)} ")
-            }
-            let detail = entry_detail(s.ledger, e)
-            metric_label(mut v, "detail", detail)
+        serumui.components.card(mut v, key, pad(e.payee), entry_detail(s.ledger, e), p) { mut v =>
+            metric_value(mut v, "amt", pad(signed_amount(e)), p)
             if e.voided {
-                ui.kit.badge(mut v, "voided", "Voided ", .Neutral, theme)
+                serumui.components.badge(mut v, "voided", "Voided ", .Neutral, p)
             } else {
-                ui.kit.button(mut v, "void", "Void ", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, theme, .Void { id: e.id })
+                serumui.components.button(mut v, "void", "Void ", serumui.components.ButtonSpec { kind: .Ghost, size: .Sm }, p, .Void { id: e.id })
             }
         }
     }
 }
 
-priv fn draw_accounts(s: Model, mut v: ui.View<Msg>, theme: ui.tokens.Theme) {
+priv fn draw_accounts(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
     if s.ledger.accounts.is_empty() {
-        ui.kit.empty_state(mut v, "empty-acct", "·", "No accounts yet", "Create the first account, then record spending against it.", "", theme, .None)
+        serumui.components.empty_state(mut v, "empty-acct", "No accounts yet ", "Create the first account, then record spending against it. ", p, .Tab { ix: 2 }, "Add account ")
     } else {
         for i in 0..s.ledger.accounts.len() {
             let a = s.ledger.accounts[i].clone()
-            ui.kit.card(mut v, "acct-${a.id}", 12.0, 4.0, 8.0, theme) { mut v =>
-                metric_row(mut v, "bal", "${a.name} ", "${format_cents(account_balance(s.ledger, a.id))} ")
-                metric_label(mut v, "kind", "${kind_label(a.kind)} ")
+            serumui.components.card(mut v, "acct-${a.id}", pad(a.name), pad(kind_label(a.kind)), p) { mut v =>
+                metric_value(mut v, "bal", pad(format_cents(account_balance(s.ledger, a.id))), p)
             }
         }
     }
-    ui.kit.card_titled(mut v, "new-acct", "New account ", "Checking, savings, cash, or credit ", .Outlined, theme) { mut v =>
-        labeled_field(mut v, "acct-name", "Name ", s.new_account_name, { move value => Msg.NewAccountName { value } })
-        ui.kit.segments(mut v, "acct-kind", ["Checking", "Savings", "Cash", "Credit"], s.account_kind_ix, 320.0, theme, { i => Msg.AccountKind { ix: i } })
-        labeled_field(mut v, "opening", "Opening balance ", s.opening, { move value => Msg.Opening { value } })
-        ui.kit.button(mut v, "save-acct", "Add account ", ui.kit.ButtonStyle { kind: .Primary, fill: true }, theme, .SaveAccount)
+    serumui.components.card(mut v, "new-acct", "New account ", "Checking, savings, cash, or credit ", p) { mut v =>
+        labeled_field(mut v, "acct-name", "Name ", s.new_account_name, p, { move value => Msg.NewAccountName { value } })
+        ui.kit.segments(mut v, "acct-kind", ["Checking", "Savings", "Cash", "Credit"], s.account_kind_ix, 320.0, .Dark, { i => Msg.AccountKind { ix: i } })
+        labeled_field(mut v, "opening", "Opening balance ", s.opening, p, { move value => Msg.Opening { value } })
+        serumui.components.button(mut v, "save-acct", "Add account ", serumui.components.ButtonSpec { kind: .Primary, size: .Md, fill: true }, p, .SaveAccount)
     }
 }
 
-priv fn draw_add(s: Model, mut v: ui.View<Msg>, theme: ui.tokens.Theme) {
+priv fn draw_add(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
     if s.ledger.accounts.is_empty() {
-        ui.kit.empty_state(mut v, "need-acct", "·", "Add an account first", "Entries need a checking, cash, savings, or credit account.", "Go to accounts ", theme, .Some(.Tab { ix: 2 }))
+        serumui.components.empty_state(mut v, "need-acct", "Add an account first ", "Entries need a checking, cash, savings, or credit account. ", p, .Tab { ix: 2 }, "Go to accounts ")
         return
     }
-    ui.kit.card_titled(mut v, "form", "New entry ", "Spend, income, or a transfer ", .Default, theme) { mut v =>
-        ui.kit.segments(mut v, "kind", ["Spend", "Income", "Transfer"], s.kind_ix, 280.0, theme, { i => Msg.Kind { ix: i } })
-        labeled_field(mut v, "amount", "Amount ", s.amount, { move value => Msg.Amount { value } })
-        labeled_field(mut v, "payee", "Payee ", s.payee, { move value => Msg.Payee { value } })
+    serumui.components.card(mut v, "form", "New entry ", "Spend, income, or a transfer ", p) { mut v =>
+        ui.kit.segments(mut v, "kind", ["Spend", "Income", "Transfer"], s.kind_ix, 280.0, .Dark, { i => Msg.Kind { ix: i } })
+        labeled_field(mut v, "amount", "Amount ", s.amount, p, { move value => Msg.Amount { value } })
+        labeled_field(mut v, "payee", "Payee ", s.payee, p, { move value => Msg.Payee { value } })
         if !(entry_from_ix(s.kind_ix) is .Transfer) {
-            labeled_field(mut v, "category", "Category ", s.category, { move value => Msg.Category { value } })
+            labeled_field(mut v, "category", "Category ", s.category, p, { move value => Msg.Category { value } })
         }
-        labeled_field(mut v, "date", "Date ", s.date, { move value => Msg.Date { value } })
-        labeled_field(mut v, "note", "Note ", s.note, { move value => Msg.Note { value } })
-        ui.kit.section_heading(mut v, "from", if entry_from_ix(s.kind_ix) is .Transfer { "From " } else { "Account " }, theme)
-        draw_account_picks(s, mut v, theme, false)
+        labeled_field(mut v, "date", "Date ", s.date, p, { move value => Msg.Date { value } })
+        labeled_field(mut v, "note", "Note ", s.note, p, { move value => Msg.Note { value } })
+        section_label(mut v, "from", if entry_from_ix(s.kind_ix) is .Transfer { "From " } else { "Account " }, p)
+        draw_account_picks(s, mut v, p, false)
         if entry_from_ix(s.kind_ix) is .Transfer {
-            ui.kit.section_heading(mut v, "to", "To ", theme)
-            draw_account_picks(s, mut v, theme, true)
+            section_label(mut v, "to", "To ", p)
+            draw_account_picks(s, mut v, p, true)
         }
-        ui.kit.button(mut v, "save-entry", "Save entry ", ui.kit.ButtonStyle { kind: .Primary, fill: true }, theme, .SaveEntry)
+        serumui.components.button(mut v, "save-entry", "Save entry ", serumui.components.ButtonSpec { kind: .Primary, size: .Md, fill: true }, p, .SaveEntry)
     }
 }
 
-priv fn draw_account_picks(s: Model, mut v: ui.View<Msg>, theme: ui.tokens.Theme, dest: bool) {
+priv fn draw_notes(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
+    serumui.components.card(mut v, "notes-card", "Ledger notes ", "Write a note, then save it into the editor. ", p) { mut v =>
+        if s.notes_doc is .Some(doc) && s.notes_pane is .Some(pane) {
+            text_editor(
+                mut v, "notes", "Notes ", doc, pane, s.journal,
+                serumui.components.TextEditorConfig {
+                    title: "Ledger notes "
+                    height: 160.0
+                    mono: false
+                    show_stats: true
+                    read_only: true
+                },
+                p
+            )
+        } else {
+            let miss = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: .Some(p.danger) })
+            v.text("notes-missing", "The notes editor could not be opened. ", miss)
+        }
+        labeled_field(mut v, "journal", "Note draft ", s.journal_draft, p, { move value => Msg.Journal { value } })
+        serumui.components.button(mut v, "save-notes", "Save notes ", serumui.components.ButtonSpec { kind: .Primary, size: .Md, fill: true }, p, .SaveJournal)
+        serumui.components.button(mut v, "notes-add", "Add entry ", serumui.components.ButtonSpec { kind: .Secondary, size: .Md }, p, .GoAdd)
+    }
+}
+
+priv fn draw_account_picks(s: Model, mut v: ui.View<Msg>, p: serumui.Palette, dest: bool) {
     let selected = if dest { s.to_ix } else { s.account_ix }
     for i in 0..s.ledger.accounts.len() {
         let a = s.ledger.accounts[i].clone()
-        let kind: ui.kit.ButtonKind = if i == selected { .Primary } else { .Secondary }
+        let kind: serumui.components.ButtonKind = if i == selected { .Primary } else { .Secondary }
         let msg = if dest { Msg.ToAccount { ix: i } } else { Msg.Account { ix: i } }
-        ui.kit.button(mut v, if dest { "to-${a.id}" } else { "from-${a.id}" }, "${a.name} ", ui.kit.ButtonStyle { kind, fill: true }, theme, msg)
+        serumui.components.button(mut v, if dest { "to-${a.id}" } else { "from-${a.id}" }, pad(a.name), serumui.components.ButtonSpec { kind, size: .Sm, fill: true }, p, msg)
     }
 }
 
-priv fn labeled_field(mut v: ui.View<Msg>, key: str, label: str, value: str, send: |move str| -> Msg) {
-    let t = ui.Theme.dark()
-    let lab = v.style(ui.Style.plain().with_font(ui.Font.sized(12.0, ui.FACE_MEDIUM)).with_color(t.muted))
+priv fn labeled_field(mut v: ui.View<Msg>, key: str, label: str, value: str, p: serumui.Palette, send: |move str| -> Msg) {
+    let lab = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_MEDIUM), color: .Some(p.muted) })
     v.text("${key}-label", label, lab)
     v.field(key, label, value, ui.FieldSpec {}, send)
 }
 
-priv fn metric_row(mut v: ui.View<Msg>, key: str, label: str, value: str) {
+priv fn section_label(mut v: ui.View<Msg>, key: str, label: str, p: serumui.Palette) {
+    let st = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_MEDIUM), color: .Some(p.muted) })
+    v.text(key, label, st)
+}
+
+priv fn metric_row(mut v: ui.View<Msg>, key: str, label: str, value: str, p: serumui.Palette) {
     v.row(key, ui.Box { h: .Hug, gap: 8.0, align: .Center }) { mut v =>
-        metric_label(mut v, "label", label)
-        metric_value(mut v, "value", value)
+        metric_label(mut v, "label", label, p)
+        metric_value(mut v, "value", value, p)
     }
 }
 
-priv fn metric_label(mut v: ui.View<Msg>, key: str, text: str) {
-    let t = ui.Theme.dark()
-    let st = v.style(ui.Style.plain().with_font(ui.Font.sized(13.0, ui.FACE_REGULAR)).with_color(t.text))
+priv fn metric_label(mut v: ui.View<Msg>, key: str, text: str, p: serumui.Palette) {
+    let st = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: .Some(p.text) })
     v.row(key, ui.Box { w: .Fill, h: .Hug }) { mut v =>
         v.text("t", text, st)
     }
 }
 
-priv fn metric_value(mut v: ui.View<Msg>, key: str, text: str) {
-    let t = ui.Theme.dark()
-    let st = v.style(ui.Style.plain().with_font(ui.Font.sized(13.0, ui.FACE_SEMIBOLD)).with_color(t.text))
+priv fn metric_value(mut v: ui.View<Msg>, key: str, text: str, p: serumui.Palette) {
+    let st = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD), color: .Some(p.text) })
     v.text(key, text, st)
 }
 
@@ -272,6 +340,8 @@ pub fn apply(mut s: Model, move msg: Msg) {
         .Date { value } => s.date = value
         .NewAccountName { value } => s.new_account_name = value
         .Opening { value } => s.opening = value
+        .Journal { value } => s.journal_draft = value
+        .SaveJournal => save_journal(mut s)
         .GoAdd => s.tab = 3
         .Void { id } => {
             if void_entry(mut s.ledger, id) {
@@ -283,6 +353,23 @@ pub fn apply(mut s: Model, move msg: Msg) {
         .SaveAccount => save_account(mut s)
         .SaveEntry => save_entry(mut s)
     }
+}
+
+priv fn save_journal(mut s: Model) {
+    let text = s.journal_draft.trim()
+    if text.is_empty() {
+        s.error = "Write a note before saving."
+        return
+    }
+    let (doc, pane) = open_notes(text.clone())
+    if doc.is_none() || pane.is_none() {
+        s.error = "The notes editor could not be updated."
+        return
+    }
+    s.journal = text.clone()
+    s.notes_doc = doc
+    s.notes_pane = pane
+    s.status = "Notes saved."
 }
 
 priv fn save_account(mut s: Model) {

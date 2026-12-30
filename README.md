@@ -10,6 +10,9 @@ The native app stores the ledger in SQLite. A browser preview of the same Blood 
 - Browse the ledger and void an entry
 - Add checking, savings, cash, or credit accounts
 - Record a spend, income, or transfer with an amount, payee, category, date, and note
+- Open the Notes tab for the multiline ledger notes editor
+
+The screens use Serum UI `button` and `tabs` on the Crimson Nocturne palette. The Notes tab uses Serum UI `text_editor`. Blood 0.0.27 draws that editor but does not route typing into it, so the Notes tab saves a draft into the editor.
 
 Amounts are stored as integer cents. The first launch loads a labeled sample ledger so the overview is usable immediately.
 
@@ -35,7 +38,7 @@ blood build blood_money_preview --emit cdylib --target wasm32-unknown-unknown -o
 python3 -m http.server 8765 --bind 127.0.0.1 --directory web
 ```
 
-Open the local preview and use Overview, Ledger, Accounts, and Add. Browser changes last until reload.
+Open the local preview and use Overview, Ledger, Accounts, Add, and Notes. Browser changes last until reload.
 
 ## Layout
 

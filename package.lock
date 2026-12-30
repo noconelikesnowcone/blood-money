@@ -52,6 +52,15 @@ Lock {
       path: "pkg/motion"
     }
     LockedDep {
+      name: "serumui"
+      url: "https://github.com/rishabhx29/serumui.git"
+      version: "0.1.0"
+      ref: "refs/heads/main"
+      commit: "003c45efd17d7cec9e318234b6bc7debc5ee0d39"
+      hash: "blake3:6da1b808555fa767282c2bfa18b8c3028230c4d2adb7dc50dc2995246467ee2b"
+      deps: ["motion", "ui", "ui.authority", "ui.tokens"]
+    }
+    LockedDep {
       name: "sql"
       url: "https://github.com/anomalyco/blood.git"
       version: "0.1.0"
@@ -99,6 +108,7 @@ Lock {
       name: "ui.authority"
       url: "https://github.com/anomalyco/blood.git"
       version: "0.1.0"
+      ref: "refs/tags/v0.0.27"
       commit: "635fdfc3b31d20361847ba01d5da6d3fd8193937"
       hash: "blake3:03a9a861fa9041a69aee4f439762f7b5bbb8444fdbf477a6d15b9d01f0764974"
       path: "pkg/ui/authority"
@@ -107,6 +117,7 @@ Lock {
       name: "ui.doc"
       url: "https://github.com/anomalyco/blood.git"
       version: "0.1.0"
+      ref: "refs/tags/v0.0.27"
       commit: "635fdfc3b31d20361847ba01d5da6d3fd8193937"
       hash: "blake3:8a7de6e42ff28a701c5145590b059b4c9d581cc603f8b1aa90e731148d2a9095"
       path: "pkg/ui/doc"

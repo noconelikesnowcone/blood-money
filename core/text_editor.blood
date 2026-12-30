@@ -1,0 +1,109 @@
+/// Serum UI text_editor, with trailing spaces so canvas labels keep their last letter.
+namespace blood_money
+
+priv fn text_line_count(text: str) -> u64 {
+    if text.is_empty() { return 1u64 }
+    let lines = 1u64
+    for i in 0..text.len() {
+        if text.byte(i) == 0x0au8 {
+            lines += 1u64
+        }
+    }
+    lines
+}
+
+priv fn text_char_count(text: str) -> u64 {
+    let chars = 0u64
+    for i in 0..text.len() {
+        if text.is_char_boundary(i) {
+            chars += 1u64
+        }
+    }
+    chars
+}
+
+pub fn text_editor<Msg>(
+    mut v: ui.View<Msg>,
+    key: str,
+    label: str,
+    doc: ui.SharedDocument,
+    owner: ui.authority.Owner,
+    text: str,
+    cfg: serumui.components.TextEditorConfig,
+    p: serumui.Palette
+) {
+    let h: f32 = if std.f32.is_finite(cfg.height) && cfg.height >= 80.0 { cfg.height } else { 220.0 }
+    let shown_title = if cfg.title.is_empty() { "Untitled " } else { cfg.title }
+    let shown_label = if label.is_empty() { shown_title } else { label }
+    let face = if cfg.mono { ui.FACE_TABULAR_MONO } else { ui.FACE_REGULAR }
+
+    let shell_sid = v.style(ui.Style {
+        bg: .Some(p.bg)
+        border: .Some(p.border)
+        border_w: p.border_w
+        radius: 10.0
+        clip_children: true
+    })
+    let header_sid = v.style(ui.Style {
+        bg: .Some(p.surface)
+        pad: ui.Insets.xy(12.0, 0.0)
+    })
+    let title_sid = v.style(ui.Style {
+        font: ui.Font.sized(12.0, ui.FACE_MEDIUM)
+        color: .Some(p.text)
+    })
+    let pill_sid = v.style(ui.Style {
+        bg: .Some(p.selected)
+        corners: .Capsule
+        pad: ui.Insets.xy(8.0, 2.0)
+        font: ui.Font.sized(10.5, ui.FACE_MEDIUM)
+        color: .Some(if cfg.read_only { p.warn } else { p.muted })
+    })
+    let hair_sid = v.style(ui.Style {
+        bg: .Some(p.subtle.with_alpha(0.30))
+    })
+    let footer_sid = v.style(ui.Style {
+        bg: .Some(p.surface)
+        pad: ui.Insets.xy(12.0, 0.0)
+    })
+    let stat_sid = v.style(ui.Style {
+        font: ui.Font.sized(11.0, ui.FACE_TABULAR_MONO)
+        color: .Some(p.faint)
+    })
+
+    let lines = text_line_count(text)
+    let chars = text_char_count(text)
+
+    v.col(key, ui.Box { style: shell_sid, w: .Fill, h: .Hug }) { mut v =>
+        v.row("header", ui.Box { style: header_sid, w: .Fill, h: .Fixed { pt: 36.0 }, align: .Center, gap: 8.0 }) { mut v =>
+            v.text("title", shown_title, title_sid)
+            v.spacer("flex", .Fill, .Fill)
+            if cfg.read_only {
+                v.text("mode", "Read-only ", pill_sid)
+            } else {
+                v.text("mode", if cfg.mono { "Mono " } else { "Text " }, pill_sid)
+            }
+        }
+        v.rect("top_rule", ui.Box { w: .Fill, h: .Fixed { pt: p.border_w }, style: hair_sid })
+        v.decorative()
+        let editor_id = v.scope_id().child("input")
+        let editor_sid = v.style(ui.Style {
+            bg: .Some(p.bg)
+            color: .Some(p.text)
+            font: ui.Font.sized(13.0, face)
+            pad: ui.Insets.all(12.0)
+            focus_for: editor_id
+        })
+        v.editor_in_styled("input", shown_label, .Fill, .Fixed { pt: h }, editor_sid, doc, owner)
+        if cfg.show_stats {
+            v.rect("bot_rule", ui.Box { w: .Fill, h: .Fixed { pt: p.border_w }, style: hair_sid })
+            v.decorative()
+            v.row("footer", ui.Box { style: footer_sid, w: .Fill, h: .Fixed { pt: 28.0 }, align: .Center, gap: 14.0 }) { mut v =>
+                v.text("lines", if lines == 1u64 { "1 line " } else { "${lines} lines " }, stat_sid)
+                v.text("chars", "${chars} chars ", stat_sid)
+                v.spacer("flex", .Fill, .Fill)
+                v.text("encoding", "UTF-8 ", stat_sid)
+            }
+        }
+    }
+}
