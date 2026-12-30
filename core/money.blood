@@ -1,0 +1,81 @@
+/// Exact USD amounts stored as integer cents.
+namespace blood_money
+
+@derive(Copy, Eq, Show)
+pub enum AmountError {
+    Blank
+    Malformed
+    Overflow
+    NotPositive
+}
+
+/// Parses a dollar amount such as `42`, `42.5`, or `42.50` into cents.
+pub fn parse_cents(raw: str) -> i64 fails { AmountError } {
+    let s = raw.trim()
+    if s.is_empty() { fail .Blank }
+    let d = decimal.Decimal.parse(s) catch {
+        std.Malformed { .. } => fail .Malformed
+        std.Overflow {} => fail .Overflow
+    }
+    let scaled = if d.scale() > 2 {
+        d.rescale_exact(2) catch {
+            decimal.Inexact {} => fail .Malformed
+            decimal.InvalidScale { .. } => fail .Malformed
+            std.Overflow {} => fail .Overflow
+        }
+    } else {
+        d
+    }
+    let cents = scaled.mul_rounded(decimal.Decimal.from_i64(100), 0, .HalfEven) catch {
+        decimal.InvalidScale { .. } => fail .Overflow
+        std.Overflow {} => fail .Overflow
+    }
+    cents.to_i64_trunc() catch { std.Overflow {} => fail .Overflow }
+}
+
+/// Parses a strictly positive dollar amount into cents.
+pub fn parse_positive_cents(raw: str) -> i64 fails { AmountError } {
+    let cents = parse_cents(raw)?
+    if cents <= 0 { fail .NotPositive }
+    cents
+}
+
+/// Formats cents as `$1,234.56` or `-$12.00`.
+pub fn format_cents(cents: i64) -> str {
+    let neg = cents < 0
+    let n = if cents == std.i64.MIN { std.i64.MAX } else if neg { -cents } else { cents }
+    let dollars = n / 100
+    let rem = n % 100
+    let out = if neg { "-$" } else { "$" }
+    out.push(group_thousands(dollars))
+    out.push(".")
+    if rem < 10 { out.push("0") }
+    std.text.push_i64(mut out, rem)
+    out
+}
+
+priv fn group_thousands(n: i64) -> str {
+    let raw = ""
+    std.text.push_i64(mut raw, n)
+    if raw.len() <= 3 { return raw }
+    let out = ""
+    let first = raw.len() % 3
+    let head = if first == 0 { 3 } else { first }
+    out.push(raw[0..head])
+    let i = head
+    while i < raw.len() {
+        out.push(",")
+        out.push(raw[i..i + 3])
+        i += 3
+    }
+    out
+}
+
+pub fn amount_error_text(err: AmountError) -> str {
+    match err {
+        .Blank => "Enter an amount."
+        .Malformed => "Use a dollar amount such as 42.50."
+        .Overflow => "That amount is too large."
+        .NotPositive => "Amount must be greater than zero."
+    }
+}

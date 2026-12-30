@@ -1,0 +1,190 @@
+/// SQLite persistence for the native ledger.
+namespace native
+
+@derive(sql.Row)
+priv struct AccountRow {
+    priv id: i64
+    priv name: str
+    priv kind: str
+    priv opening_cents: i64
+}
+
+@derive(sql.Row)
+priv struct EntryRow {
+    priv id: i64
+    priv kind: str
+    priv account_id: i64
+    priv to_account_id: i64
+    priv amount_cents: i64
+    priv category: str
+    priv payee: str
+    priv note: str
+    priv occurred_on: str
+    priv voided: i64
+}
+
+@derive(Copy, sql.Row)
+priv struct MetaRow {
+    priv next_account_id: i64
+    priv next_entry_id: i64
+}
+
+pub fn ensure_schema() needs { sql.Db } fails { sql.Error } {
+    sql.exec_script("""
+        CREATE TABLE IF NOT EXISTS accounts (
+            id INTEGER PRIMARY KEY,
+            name TEXT NOT NULL UNIQUE,
+            kind TEXT NOT NULL,
+            opening_cents INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS entries (
+            id INTEGER PRIMARY KEY,
+            kind TEXT NOT NULL,
+            account_id INTEGER NOT NULL,
+            to_account_id INTEGER NOT NULL,
+            amount_cents INTEGER NOT NULL,
+            category TEXT NOT NULL,
+            payee TEXT NOT NULL,
+            note TEXT NOT NULL,
+            occurred_on TEXT NOT NULL,
+            voided INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS meta (
+            id INTEGER PRIMARY KEY CHECK (id = 1),
+            next_account_id INTEGER NOT NULL,
+            next_entry_id INTEGER NOT NULL
+        );
+    """)?
+}
+
+pub fn load_ledger() -> blood_money.Ledger needs { sql.Db } fails { sql.Error } {
+    ensure_schema()?
+    let accounts = sql.query_as<AccountRow>(
+        "SELECT id, name, kind, opening_cents FROM accounts ORDER BY id",
+        [],
+    )?
+    let entries = sql.query_as<EntryRow>(
+        "SELECT id, kind, account_id, to_account_id, amount_cents, category, payee, note, occurred_on, voided FROM entries ORDER BY id",
+        [],
+    )?
+    let ledger = blood_money.empty_ledger()
+    for row in accounts {
+        ledger.accounts.push(blood_money.Account {
+            id: row.id
+            name: row.name.clone()
+            kind: parse_account_kind(row.kind)
+            opening_cents: row.opening_cents
+        })
+        if row.id >= ledger.next_account_id { ledger.next_account_id = row.id + 1 }
+    }
+    for row in entries {
+        ledger.entries.push(blood_money.Entry {
+            id: row.id
+            kind: parse_entry_kind(row.kind)
+            account_id: row.account_id
+            to_account_id: row.to_account_id
+            amount_cents: row.amount_cents
+            category: row.category.clone()
+            payee: row.payee.clone()
+            note: row.note.clone()
+            occurred_on: row.occurred_on.clone()
+            voided: row.voided != 0
+        })
+        if row.id >= ledger.next_entry_id { ledger.next_entry_id = row.id + 1 }
+    }
+    let meta = sql.query_opt<MetaRow>(
+        "SELECT next_account_id, next_entry_id FROM meta WHERE id = 1",
+        [],
+    )?
+    if meta is .Some(m) {
+        if m.next_account_id > ledger.next_account_id { ledger.next_account_id = m.next_account_id }
+        if m.next_entry_id > ledger.next_entry_id { ledger.next_entry_id = m.next_entry_id }
+    }
+    ledger
+}
+
+pub fn save_ledger(ledger: blood_money.Ledger) needs { sql.Db } fails { sql.Error } {
+    ensure_schema()?
+    sql.tx_write({ tx =>
+        provide { sql.InTx(tx.id()) } {
+            sql.exec("DELETE FROM entries", [])?
+            sql.exec("DELETE FROM accounts", [])?
+            for a in ledger.accounts {
+                let _ = sql.exec(
+                    "INSERT INTO accounts(id, name, kind, opening_cents) VALUES(?, ?, ?, ?)",
+                    [sql.int(a.id), sql.text(a.name), sql.text(kind_store(a.kind)), sql.int(a.opening_cents)],
+                )?
+            }
+            for e in ledger.entries {
+                let _ = sql.exec(
+                    "INSERT INTO entries(id, kind, account_id, to_account_id, amount_cents, category, payee, note, occurred_on, voided) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    [
+                        sql.int(e.id),
+                        sql.text(entry_store(e.kind)),
+                        sql.int(e.account_id),
+                        sql.int(e.to_account_id),
+                        sql.int(e.amount_cents),
+                        sql.text(e.category),
+                        sql.text(e.payee),
+                        sql.text(e.note),
+                        sql.text(e.occurred_on),
+                        sql.int(if e.voided { 1 } else { 0 }),
+                    ],
+                )?
+            }
+            let _ = sql.exec(
+                "INSERT INTO meta(id, next_account_id, next_entry_id) VALUES(1, ?, ?) ON CONFLICT(id) DO UPDATE SET next_account_id = excluded.next_account_id, next_entry_id = excluded.next_entry_id",
+                [sql.int(ledger.next_account_id), sql.int(ledger.next_entry_id)],
+            )?
+        }
+    })?
+}
+
+priv fn parse_account_kind(s: str) -> blood_money.AccountKind {
+    match s {
+        "Savings" => .Savings
+        "Cash" => .Cash
+        "Credit" => .Credit
+        _ => .Checking
+    }
+}
+
+priv fn parse_entry_kind(s: str) -> blood_money.EntryKind {
+    match s {
+        "Income" => .Income
+        "Transfer" => .Transfer
+        _ => .Spend
+    }
+}
+
+priv fn kind_store(kind: blood_money.AccountKind) -> str {
+    match kind {
+        .Checking => "Checking"
+        .Savings => "Savings"
+        .Cash => "Cash"
+        .Credit => "Credit"
+    }
+}
+
+priv fn entry_store(kind: blood_money.EntryKind) -> str {
+    match kind {
+        .Spend => "Spend"
+        .Income => "Income"
+        .Transfer => "Transfer"
+    }
+}
+
+pub fn default_ledger_path() -> str needs { std.sys.Env } {
+    if std.sys.Env.var_non_empty("BLOOD_MONEY_DB") is .Some(path) { return path }
+    if std.sys.Env.var_non_empty("XDG_DATA_HOME") is .Some(base) {
+        return std.path.join(std.path.join(base, "blood-money"), "ledger.sqlite")
+    }
+    if std.sys.Env.var_non_empty("HOME") is .Some(home) {
+        return std.path.join(std.path.join(std.path.join(home, ".local/share"), "blood-money"), "ledger.sqlite")
+    }
+    "ledger.sqlite"
+}
+
+pub fn today_iso() -> str needs { std.sys.Clock } {
+    std.time.format_date(std.time.utc(std.sys.Clock.wall()).date)
+}

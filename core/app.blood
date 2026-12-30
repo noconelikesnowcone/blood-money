@@ -1,0 +1,344 @@
+/// Blood Money screens: overview, ledger, accounts, and the add-entry form.
+namespace blood_money
+
+@derive(Eq)
+pub enum Msg {
+    Tab { ix: u64 }
+    Kind { ix: u64 }
+    Account { ix: u64 }
+    ToAccount { ix: u64 }
+    AccountKind { ix: u64 }
+    Amount { value: str }
+    Payee { value: str }
+    Category { value: str }
+    Note { value: str }
+    Date { value: str }
+    NewAccountName { value: str }
+    Opening { value: str }
+    SaveEntry
+    SaveAccount
+    Void { id: i64 }
+    GoAdd
+}
+
+pub struct Model {
+    pub ledger: Ledger
+    pub tab: u64 = 0
+    pub kind_ix: u64 = 0
+    pub account_ix: u64 = 0
+    pub to_ix: u64 = 1
+    pub account_kind_ix: u64 = 0
+    pub amount: str = ""
+    pub payee: str = ""
+    pub category: str = ""
+    pub note: str = ""
+    pub date: str = ""
+    pub new_account_name: str = ""
+    pub opening: str = ""
+    pub status: str = ""
+    pub error: str = ""
+    pub sample: bool = false
+    pub today: str = "2026-12-29"
+    pub dirty: bool = false
+}
+
+pub fn boot(today: str, move ledger: Ledger, sample: bool) -> Model {
+    Model {
+        ledger
+        date: today.clone()
+        today: today.clone()
+        sample
+        status: if sample { "Sample ledger loaded. " } else { "" }
+    }
+}
+
+pub fn boot_sample(today: str) -> Model {
+    boot(today, seed_sample(today), true)
+}
+
+pub fn draw(s: Model, mut v: ui.View<Msg>) {
+    let theme = ui.tokens.Theme.Dark
+    let t = ui.Theme.dark()
+    let root_st = v.style(ui.Style { pad: ui.Insets.all(16.0), bg: .Some(t.bg) })
+    v.col("root", ui.Box { gap: 12.0, h: .Fill, style: root_st }) { mut v =>
+        draw_header(s, mut v, theme)
+        ui.kit.tabs(mut v, "tabs", ["Overview ", "Ledger ", "Accounts ", "Add "], s.tab, .Underline, theme, { i => Msg.Tab { ix: i } })
+        v.scroll("body-${s.tab}", ui.Box { h: .Fill, gap: 12.0 }) { mut v =>
+            match s.tab {
+                1 => draw_ledger(s, mut v, theme)
+                2 => draw_accounts(s, mut v, theme)
+                3 => draw_add(s, mut v, theme)
+                _ => draw_overview(s, mut v, theme)
+            }
+        }
+    }
+}
+
+priv fn draw_header(s: Model, mut v: ui.View<Msg>, theme: ui.tokens.Theme) {
+    let t = ui.Theme.dark()
+    v.row("header", ui.Box { h: .Hug, gap: 10.0, align: .Center }) { mut v =>
+        v.col("brand", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+            let title_st = v.style(ui.Style.plain().with_font(ui.Font.sized(22.0, ui.FACE_SEMIBOLD)).with_color(t.text))
+            v.text("title", "Blood Money ", title_st)
+            let sub_st = v.style(ui.Style.plain().with_font(ui.Font.sized(12.0, ui.FACE_REGULAR)).with_color(t.muted))
+            v.text("subtitle", "Track accounts, spending, and transfers. ", sub_st)
+        }
+        ui.kit.badge(mut v, "worth", "${format_cents(net_worth(s.ledger))} ", .Ok, theme)
+    }
+    if s.sample {
+        ui.kit.callout(mut v, "sample", .Info, "Sample data ", "Starter ledger so the overview is usable. ", theme)
+    }
+    if !s.error.is_empty() {
+        ui.kit.callout(mut v, "error", .Danger, "Could not save ", s.error, theme)
+    } else if !s.status.is_empty() {
+        ui.kit.callout(mut v, "status", .Ok, "Ledger ", s.status, theme)
+    }
+}
+
+priv fn draw_overview(s: Model, mut v: ui.View<Msg>, theme: ui.tokens.Theme) {
+    let month = month_prefix(s.today)
+    let spend = month_spend(s.ledger, month)
+    let income = month_income(s.ledger, month)
+    ui.kit.card_titled(mut v, "month", "This month ", month, .Elevated, theme) { mut v =>
+        metric_row(mut v, "income", "Income ", "${format_cents(income)} ")
+        metric_row(mut v, "spend", "Spending ", "${format_cents(spend)} ")
+        metric_row(mut v, "left", "Left after spending ", "${format_cents(income - spend)} ")
+    }
+    ui.kit.card_titled(mut v, "cats", "Spending by category ", "This month ", .Default, theme) { mut v =>
+        let rows = category_spend(s.ledger, month)
+        if rows.is_empty() {
+            ui.kit.empty_state(mut v, "no-spend", "·", "No spending yet", "Add a purchase to see where the month is going.", "Add entry ", theme, .Some(.GoAdd))
+        } else {
+            for i in 0..rows.len() {
+                v.row_ix(i, ui.Box { h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                    metric_label(mut v, "name", "${rows[i].0} ")
+                    metric_value(mut v, "amt", "${format_cents(rows[i].1)} ")
+                }
+            }
+        }
+    }
+    ui.kit.card_titled(mut v, "accts", "Accounts ", "Current balances ", .Default, theme) { mut v =>
+        if s.ledger.accounts.is_empty() {
+            ui.kit.empty_state(mut v, "no-acct", "·", "No accounts yet", "Add checking, cash, or savings to start tracking.", "Add account ", theme, .Some(.Tab { ix: 2 }))
+        } else {
+            for i in 0..s.ledger.accounts.len() {
+                let a = s.ledger.accounts[i].clone()
+                v.row_ix(i, ui.Box { h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                    metric_label(mut v, "name", "${a.name} · ${kind_label(a.kind)} ")
+                    metric_value(mut v, "amt", "${format_cents(account_balance(s.ledger, a.id))} ")
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_ledger(s: Model, mut v: ui.View<Msg>, theme: ui.tokens.Theme) {
+    if live_entry_count(s.ledger) == 0 && s.ledger.entries.is_empty() {
+        ui.kit.empty_state(mut v, "empty-ledger", "·", "No entries yet", "Record a paycheck, a bill, or a transfer between accounts.", "Add entry ", theme, .Some(.GoAdd))
+        return
+    }
+    let i = s.ledger.entries.len()
+    while i > 0 {
+        i -= 1
+        let e = s.ledger.entries[i].clone()
+        let key = "entry-${e.id}"
+        ui.kit.card(mut v, key, 12.0, 6.0, 8.0, theme) { mut v =>
+            v.row("top", ui.Box { h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                metric_label(mut v, "payee", "${e.payee} ")
+                metric_value(mut v, "amt", "${signed_amount(e)} ")
+            }
+            let detail = entry_detail(s.ledger, e)
+            metric_label(mut v, "detail", detail)
+            if e.voided {
+                ui.kit.badge(mut v, "voided", "Voided ", .Neutral, theme)
+            } else {
+                ui.kit.button(mut v, "void", "Void ", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, theme, .Void { id: e.id })
+            }
+        }
+    }
+}
+
+priv fn draw_accounts(s: Model, mut v: ui.View<Msg>, theme: ui.tokens.Theme) {
+    if s.ledger.accounts.is_empty() {
+        ui.kit.empty_state(mut v, "empty-acct", "·", "No accounts yet", "Create the first account, then record spending against it.", "", theme, .None)
+    } else {
+        for i in 0..s.ledger.accounts.len() {
+            let a = s.ledger.accounts[i].clone()
+            ui.kit.card(mut v, "acct-${a.id}", 12.0, 4.0, 8.0, theme) { mut v =>
+                metric_row(mut v, "bal", "${a.name} ", "${format_cents(account_balance(s.ledger, a.id))} ")
+                metric_label(mut v, "kind", "${kind_label(a.kind)} ")
+            }
+        }
+    }
+    ui.kit.card_titled(mut v, "new-acct", "New account ", "Checking, savings, cash, or credit ", .Outlined, theme) { mut v =>
+        labeled_field(mut v, "acct-name", "Name ", s.new_account_name, { move value => Msg.NewAccountName { value } })
+        ui.kit.segments(mut v, "acct-kind", ["Checking", "Savings", "Cash", "Credit"], s.account_kind_ix, 320.0, theme, { i => Msg.AccountKind { ix: i } })
+        labeled_field(mut v, "opening", "Opening balance ", s.opening, { move value => Msg.Opening { value } })
+        ui.kit.button(mut v, "save-acct", "Add account ", ui.kit.ButtonStyle { kind: .Primary, fill: true }, theme, .SaveAccount)
+    }
+}
+
+priv fn draw_add(s: Model, mut v: ui.View<Msg>, theme: ui.tokens.Theme) {
+    if s.ledger.accounts.is_empty() {
+        ui.kit.empty_state(mut v, "need-acct", "·", "Add an account first", "Entries need a checking, cash, savings, or credit account.", "Go to accounts ", theme, .Some(.Tab { ix: 2 }))
+        return
+    }
+    ui.kit.card_titled(mut v, "form", "New entry ", "Spend, income, or a transfer ", .Default, theme) { mut v =>
+        ui.kit.segments(mut v, "kind", ["Spend", "Income", "Transfer"], s.kind_ix, 280.0, theme, { i => Msg.Kind { ix: i } })
+        labeled_field(mut v, "amount", "Amount ", s.amount, { move value => Msg.Amount { value } })
+        labeled_field(mut v, "payee", "Payee ", s.payee, { move value => Msg.Payee { value } })
+        if !(entry_from_ix(s.kind_ix) is .Transfer) {
+            labeled_field(mut v, "category", "Category ", s.category, { move value => Msg.Category { value } })
+        }
+        labeled_field(mut v, "date", "Date ", s.date, { move value => Msg.Date { value } })
+        labeled_field(mut v, "note", "Note ", s.note, { move value => Msg.Note { value } })
+        ui.kit.section_heading(mut v, "from", if entry_from_ix(s.kind_ix) is .Transfer { "From " } else { "Account " }, theme)
+        draw_account_picks(s, mut v, theme, false)
+        if entry_from_ix(s.kind_ix) is .Transfer {
+            ui.kit.section_heading(mut v, "to", "To ", theme)
+            draw_account_picks(s, mut v, theme, true)
+        }
+        ui.kit.button(mut v, "save-entry", "Save entry ", ui.kit.ButtonStyle { kind: .Primary, fill: true }, theme, .SaveEntry)
+    }
+}
+
+priv fn draw_account_picks(s: Model, mut v: ui.View<Msg>, theme: ui.tokens.Theme, dest: bool) {
+    let selected = if dest { s.to_ix } else { s.account_ix }
+    for i in 0..s.ledger.accounts.len() {
+        let a = s.ledger.accounts[i].clone()
+        let kind: ui.kit.ButtonKind = if i == selected { .Primary } else { .Secondary }
+        let msg = if dest { Msg.ToAccount { ix: i } } else { Msg.Account { ix: i } }
+        ui.kit.button(mut v, if dest { "to-${a.id}" } else { "from-${a.id}" }, "${a.name} ", ui.kit.ButtonStyle { kind, fill: true }, theme, msg)
+    }
+}
+
+priv fn labeled_field(mut v: ui.View<Msg>, key: str, label: str, value: str, send: |move str| -> Msg) {
+    let t = ui.Theme.dark()
+    let lab = v.style(ui.Style.plain().with_font(ui.Font.sized(12.0, ui.FACE_MEDIUM)).with_color(t.muted))
+    v.text("${key}-label", label, lab)
+    v.field(key, label, value, ui.FieldSpec {}, send)
+}
+
+priv fn metric_row(mut v: ui.View<Msg>, key: str, label: str, value: str) {
+    v.row(key, ui.Box { h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+        metric_label(mut v, "label", label)
+        metric_value(mut v, "value", value)
+    }
+}
+
+priv fn metric_label(mut v: ui.View<Msg>, key: str, text: str) {
+    let t = ui.Theme.dark()
+    let st = v.style(ui.Style.plain().with_font(ui.Font.sized(13.0, ui.FACE_REGULAR)).with_color(t.text))
+    v.row(key, ui.Box { w: .Fill, h: .Hug }) { mut v =>
+        v.text("t", text, st)
+    }
+}
+
+priv fn metric_value(mut v: ui.View<Msg>, key: str, text: str) {
+    let t = ui.Theme.dark()
+    let st = v.style(ui.Style.plain().with_font(ui.Font.sized(13.0, ui.FACE_SEMIBOLD)).with_color(t.text))
+    v.text(key, text, st)
+}
+
+priv fn signed_amount(e: Entry) -> str {
+    match e.kind {
+        .Spend => format_cents(-e.amount_cents)
+        .Income => format_cents(e.amount_cents)
+        .Transfer => format_cents(e.amount_cents)
+    }
+}
+
+priv fn entry_detail(ledger: Ledger, e: Entry) -> str {
+    let from = account_name(ledger, e.account_id)
+    match e.kind {
+        .Transfer => "${e.occurred_on} · ${from} → ${account_name(ledger, e.to_account_id)} "
+        .Spend => "${e.occurred_on} · ${from} · ${if e.category.is_empty() { "Spend" } else { e.category }} "
+        .Income => "${e.occurred_on} · ${from} · ${if e.category.is_empty() { "Income" } else { e.category }} "
+    }
+}
+
+pub fn apply(mut s: Model, move msg: Msg) {
+    s.error = ""
+    match move msg {
+        .Tab { ix } => s.tab = ix
+        .Kind { ix } => s.kind_ix = ix
+        .Account { ix } => s.account_ix = ix
+        .ToAccount { ix } => s.to_ix = ix
+        .AccountKind { ix } => s.account_kind_ix = ix
+        .Amount { value } => s.amount = value
+        .Payee { value } => s.payee = value
+        .Category { value } => s.category = value
+        .Note { value } => s.note = value
+        .Date { value } => s.date = value
+        .NewAccountName { value } => s.new_account_name = value
+        .Opening { value } => s.opening = value
+        .GoAdd => s.tab = 3
+        .Void { id } => {
+            if void_entry(mut s.ledger, id) {
+                s.sample = false
+                s.dirty = true
+                s.status = "Entry voided."
+            }
+        }
+        .SaveAccount => save_account(mut s)
+        .SaveEntry => save_entry(mut s)
+    }
+}
+
+priv fn save_account(mut s: Model) {
+    let opening = if s.opening.trim().is_empty() {
+        0
+    } else {
+        parse_cents(s.opening) catch {
+            err => {
+                s.error = amount_error_text(err)
+                return
+            }
+        }
+    }
+    let id = add_account(mut s.ledger, s.new_account_name, kind_from_ix(s.account_kind_ix), opening) catch {
+        err => {
+            s.error = ledger_error_text(err)
+            return
+        }
+    }
+    let _ = id
+    s.new_account_name = ""
+    s.opening = ""
+    s.sample = false
+    s.dirty = true
+    s.status = "Account added."
+    s.tab = 2
+}
+
+priv fn save_entry(mut s: Model) {
+    let amount = parse_positive_cents(s.amount) catch {
+        err => {
+            s.error = amount_error_text(err)
+            return
+        }
+    }
+    let _ = std.time.parse_date(s.date) catch {
+        std.Malformed { .. } => {
+            s.error = "Use a date such as 2026-12-29."
+            return
+        }
+    }
+    let kind = entry_from_ix(s.kind_ix)
+    let from = account_id_at(s.ledger, s.account_ix)
+    let to = account_id_at(s.ledger, s.to_ix)
+    let _ = add_entry(mut s.ledger, kind, from, to, amount, s.category, s.payee, s.note, s.date) catch {
+        err => {
+            s.error = ledger_error_text(err)
+            return
+        }
+    }
+    s.amount = ""
+    s.payee = ""
+    s.category = ""
+    s.note = ""
+    s.sample = false
+    s.dirty = true
+    s.status = "Entry saved."
+    s.tab = 1
+}

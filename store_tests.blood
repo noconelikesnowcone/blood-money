@@ -1,0 +1,13 @@
+namespace native
+
+test "round-trips a seeded ledger through SQLite memory" {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Fixed, sql.sqlite.Memory } {
+        let original = blood_money.seed_sample("2026-12-29")
+        save_ledger(original)?
+        let loaded = load_ledger()?
+        assert loaded.accounts.len() == original.accounts.len()
+        assert loaded.entries.len() == original.entries.len()
+        assert blood_money.net_worth(loaded) == blood_money.net_worth(original)
+        assert loaded.next_entry_id == original.next_entry_id
+    }
+}

@@ -1,0 +1,32 @@
+namespace blood_money
+
+test "balances follow spend, income, and transfers" {
+    let ledger = empty_ledger()
+    let checking = add_account(mut ledger, "Checking", .Checking, 10000)?
+    let savings = add_account(mut ledger, "Savings", .Savings, 0)?
+    let _ = add_entry(mut ledger, .Income, checking, 0, 5000, "Pay", "Studio", "", "2026-12-02")?
+    let _ = add_entry(mut ledger, .Spend, checking, 0, 2500, "Food", "Market", "", "2026-12-03")?
+    let _ = add_entry(mut ledger, .Transfer, checking, savings, 1000, "", "Transfer", "", "2026-12-04")?
+    assert account_balance(ledger, checking) == 11500
+    assert account_balance(ledger, savings) == 1000
+    assert net_worth(ledger) == 12500
+    assert month_spend(ledger, "2026-12") == 2500
+    assert month_income(ledger, "2026-12") == 5000
+}
+
+test "voiding an entry restores the previous balance" {
+    let ledger = empty_ledger()
+    let cash = add_account(mut ledger, "Wallet", .Cash, 2000)?
+    let id = add_entry(mut ledger, .Spend, cash, 0, 500, "Dining", "Noodles", "", "2026-12-18")?
+    assert account_balance(ledger, cash) == 1500
+    assert void_entry(mut ledger, id)
+    assert account_balance(ledger, cash) == 2000
+}
+
+test "sample ledger has accounts and this month's activity" {
+    let ledger = seed_sample("2026-12-29")
+    assert ledger.accounts.len() == 3
+    assert live_entry_count(ledger) == 5
+    assert month_income(ledger, "2026-12") == 520000
+    assert month_spend(ledger, "2026-12") == 193767
+}
