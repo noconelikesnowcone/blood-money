@@ -1,0 +1,102 @@
+namespace blood_money
+
+test "first launch waits for a clean or sample choice" {
+    let s = boot_setup("2026-12-29")
+    assert s.setup
+    assert s.ledger.accounts.is_empty()
+    assert started_code(s) == 0
+}
+
+test "start clean opens an empty ledger" {
+    let s = boot_setup("2026-12-29")
+    apply(mut s, .StartClean)
+    assert !s.setup
+    assert !s.sample
+    assert s.ledger.accounts.is_empty()
+    assert s.ledger.entries.is_empty()
+    assert s.dirty
+    assert started_code(s) == 1
+}
+
+test "load sample fills the demo ledger" {
+    let s = boot_setup("2026-12-29")
+    apply(mut s, .LoadSample)
+    assert !s.setup
+    assert s.sample
+    assert is_sample_ledger(s.ledger)
+    assert started_code(s) == 2
+}
+
+test "start clean can replace a loaded sample" {
+    let s = boot_sample("2026-12-29")
+    apply(mut s, .StartClean)
+    assert !s.sample
+    assert s.ledger.accounts.is_empty()
+    assert started_code(s) == 1
+}
+
+test "add account dialog opens on the accounts tab" {
+    let s = boot_clean("2026-12-29")
+    apply(mut s, .OpenAccountDialog)
+    assert s.account_dialog
+    assert s.tab == 2
+    apply(mut s, .CloseAccountDialog)
+    assert !s.account_dialog
+}
+
+test "a failed account save keeps the dialog open" {
+    let s = boot_clean("2026-12-29")
+    apply(mut s, .OpenAccountDialog)
+    apply(mut s, .SaveAccount)
+    assert s.account_dialog
+    assert !s.error.is_empty()
+    assert s.ledger.accounts.is_empty()
+}
+
+test "add entry dialog opens on the ledger tab" {
+    let s = boot_sample("2026-12-29")
+    apply(mut s, .OpenEntryDialog)
+    assert s.entry_dialog
+    assert s.tab == 1
+    apply(mut s, .CloseEntryDialog)
+    assert !s.entry_dialog
+}
+
+test "a failed entry save keeps the dialog open" {
+    let s = boot_sample("2026-12-29")
+    apply(mut s, .OpenEntryDialog)
+    apply(mut s, .SaveEntry)
+    assert s.entry_dialog
+    assert !s.error.is_empty()
+}
+
+test "saving an entry closes the dialog on the ledger tab" {
+    let s = boot_sample("2026-12-29")
+    let before = s.ledger.entries.len()
+    apply(mut s, .OpenEntryDialog)
+    apply(mut s, .Amount { value: "12.50" })
+    apply(mut s, .Payee { value: "Corner Market" })
+    apply(mut s, .Category { value: "Groceries" })
+    apply(mut s, .SaveEntry)
+    assert !s.entry_dialog
+    assert s.tab == 1
+    assert s.ledger.entries.len() == before + 1
+}
+
+test "adding an investment account stores market value" {
+    let s = boot_clean("2026-12-29")
+    apply(mut s, .OpenAccountDialog)
+    apply(mut s, .AccountKind { ix: 6 })
+    apply(mut s, .NewAccountName { value: "Brokerage" })
+    apply(mut s, .Opening { value: "2500.00" })
+    apply(mut s, .SaveAccount)
+    assert !s.account_dialog
+    assert s.ledger.accounts.len() == 1
+    assert s.ledger.accounts[0].kind is .Investment
+    assert account_balance(s.ledger, s.ledger.accounts[0].id) == 250000
+    apply(mut s, .PickInvestment { id: s.ledger.accounts[0].id })
+    apply(mut s, .MarketValue { value: "2750.50" })
+    apply(mut s, .UpdateMarket)
+    assert account_balance(s.ledger, s.ledger.accounts[0].id) == 275050
+    assert net_worth(s.ledger) == 275050
+}

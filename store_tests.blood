@@ -11,3 +11,33 @@ test "round-trips a seeded ledger through SQLite memory" {
         assert loaded.next_entry_id == original.next_entry_id
     }
 }
+
+test "round-trips gift card, digital cash, and investment kinds" {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Fixed, sql.sqlite.Memory } {
+        let ledger = blood_money.empty_ledger()
+        let _ = blood_money.add_account(mut ledger, "Store card", .GiftCard, 2500)?
+        let _ = blood_money.add_account(mut ledger, "Apple Cash", .DigitalCash, 1800)?
+        let _ = blood_money.add_account(mut ledger, "Brokerage", .Investment, 900000)?
+        let _ = blood_money.add_account(mut ledger, "Pocket", .Cash, 400)?
+        save_ledger(ledger)?
+        let loaded = load_ledger()?
+        assert loaded.accounts.len() == 4
+        assert loaded.accounts[0].kind is .GiftCard
+        assert loaded.accounts[1].kind is .DigitalCash
+        assert loaded.accounts[2].kind is .Investment
+        assert loaded.accounts[3].kind is .Cash
+        assert blood_money.account_balance(loaded, loaded.accounts[2].id) == 900000
+    }
+}
+
+test "first launch stays pending until a start choice is saved" {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Fixed, sql.sqlite.Memory } {
+        assert load_started()? == 0
+        save_ledger(blood_money.empty_ledger())?
+        save_started(1)?
+        assert load_started()? == 1
+        let loaded = load_ledger()?
+        assert loaded.accounts.is_empty()
+        assert loaded.entries.is_empty()
+    }
+}

@@ -7,14 +7,17 @@ The native app stores the ledger in SQLite. A browser preview of the same Blood 
 ## What you can do
 
 - See net worth, this month's income and spending, and spending by category
-- Browse the ledger and void an entry
-- Add checking, savings, cash, or credit accounts
+- Browse the ledger, add an entry, and void an entry
+- Add checking, savings, petty cash, credit, gift card, digital cash, or investment accounts
+- Update an investment account's market value
 - Record a spend, income, or transfer with an amount, payee, category, date, and note
 - Open the Notes tab for the multiline ledger notes editor
 
-The screens use Serum UI `button` and `tabs` on the Crimson Nocturne palette. The Notes tab uses Serum UI `text_editor`. Blood 0.0.27 draws that editor but does not route typing into it, so the Notes tab saves a draft into the editor.
+The screens use Serum UI on the Crimson Nocturne palette: `stat_card`, `tabs`, `card`, `badge`, `button`, `confirm_button`, `toast`, `empty_state`, `status_dot`, `progress_bar`, `sheet`, and `text_editor`. Add account and Add entry each open a Serum UI `sheet` with the matching form. The Notes tab uses Serum UI `text_editor`. Blood 0.0.27 draws that editor but does not route typing into it, so the Notes tab saves a draft into the editor.
 
-Amounts are stored as integer cents. The first launch loads a labeled sample ledger so the overview is usable immediately.
+Investment accounts keep a market value and count that value toward net worth. Existing Cash accounts are shown as petty cash. Digital cash covers balances such as Apple Cash.
+
+Amounts are stored as integer cents. The first launch asks whether to start with a clean ledger or load the labeled sample. A sample ledger can be cleared later with Start clean.
 
 ## Native app
 
@@ -38,7 +41,7 @@ blood build blood_money_preview --emit cdylib --target wasm32-unknown-unknown -o
 python3 -m http.server 8765 --bind 127.0.0.1 --directory web
 ```
 
-Open the local preview and use Overview, Ledger, Accounts, Add, and Notes. Browser changes last until reload.
+Open the local preview and use Overview, Ledger, Accounts, and Notes. Browser changes last until reload.
 
 ## Layout
 

@@ -18,7 +18,7 @@ fn on(mut s: blood_money.Model, move msg: blood_money.Msg, move cmds: ui.Cmds<bl
 @export("open_surface")
 pub fn open_surface(width: f32, height: f32, reduced: bool) -> u64 {
     std.hot.box_new(State {
-        model: blood_money.boot_sample("2026-12-29")
+        model: blood_money.boot_setup("2026-12-29")
         surface: ui.web.Surface.open(width, height, reduced)
     })
 }

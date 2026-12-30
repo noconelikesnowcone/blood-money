@@ -29,6 +29,11 @@ priv struct MetaRow {
     priv next_entry_id: i64
 }
 
+@derive(Copy, sql.Row)
+priv struct StartedRow {
+    priv started: i64
+}
+
 pub fn ensure_schema() needs { sql.Db } fails { sql.Error } {
     sql.exec_script("""
         CREATE TABLE IF NOT EXISTS accounts (
@@ -53,6 +58,10 @@ pub fn ensure_schema() needs { sql.Db } fails { sql.Error } {
             id INTEGER PRIMARY KEY CHECK (id = 1),
             next_account_id INTEGER NOT NULL,
             next_entry_id INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS settings (
+            id INTEGER PRIMARY KEY CHECK (id = 1),
+            started INTEGER NOT NULL
         );
     """)?
 }
@@ -145,6 +154,9 @@ priv fn parse_account_kind(s: str) -> blood_money.AccountKind {
         "Savings" => .Savings
         "Cash" => .Cash
         "Credit" => .Credit
+        "GiftCard" => .GiftCard
+        "DigitalCash" => .DigitalCash
+        "Investment" => .Investment
         _ => .Checking
     }
 }
@@ -163,6 +175,9 @@ priv fn kind_store(kind: blood_money.AccountKind) -> str {
         .Savings => "Savings"
         .Cash => "Cash"
         .Credit => "Credit"
+        .GiftCard => "GiftCard"
+        .DigitalCash => "DigitalCash"
+        .Investment => "Investment"
     }
 }
 
@@ -172,6 +187,23 @@ priv fn entry_store(kind: blood_money.EntryKind) -> str {
         .Income => "Income"
         .Transfer => "Transfer"
     }
+}
+
+pub fn load_started() -> i64 needs { sql.Db } fails { sql.Error } {
+    ensure_schema()?
+    let row = sql.query_opt<StartedRow>(
+        "SELECT started FROM settings WHERE id = 1",
+        [],
+    )?
+    if row is .Some(r) { r.started } else { 0 }
+}
+
+pub fn save_started(started: i64) needs { sql.Db } fails { sql.Error } {
+    ensure_schema()?
+    let _ = sql.exec(
+        "INSERT INTO settings(id, started) VALUES(1, ?) ON CONFLICT(id) DO UPDATE SET started = excluded.started",
+        [sql.int(started)],
+    )?
 }
 
 pub fn default_ledger_path() -> str needs { std.sys.Env } {

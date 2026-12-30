@@ -29,4 +29,40 @@ test "sample ledger has accounts and this month's activity" {
     assert live_entry_count(ledger) == 5
     assert month_income(ledger, "2026-12") == 520000
     assert month_spend(ledger, "2026-12") == 193767
+    assert is_sample_ledger(ledger)
+}
+
+test "an empty ledger is not the sample ledger" {
+    assert !is_sample_ledger(empty_ledger())
+}
+
+test "gift card spend reduces the remaining balance" {
+    let ledger = empty_ledger()
+    let card = add_account(mut ledger, "Harbor Market card", .GiftCard, 5000)?
+    let _ = add_entry(mut ledger, .Spend, card, 0, 1250, "Groceries", "Harbor Market", "", "2026-12-14")?
+    assert account_balance(ledger, card) == 3750
+    assert kind_label(.GiftCard) == "Gift card"
+}
+
+test "digital cash can receive a transfer from checking" {
+    let ledger = empty_ledger()
+    let checking = add_account(mut ledger, "Everyday checking", .Checking, 20000)?
+    let apple = add_account(mut ledger, "Apple Cash", .DigitalCash, 1500)?
+    let _ = add_entry(mut ledger, .Transfer, checking, apple, 2500, "", "Transfer", "", "2026-12-20")?
+    assert account_balance(ledger, checking) == 17500
+    assert account_balance(ledger, apple) == 4000
+    assert kind_label(.DigitalCash) == "Digital cash"
+    assert kind_label(.Cash) == "Petty cash"
+}
+
+test "investment market value updates net worth" {
+    let ledger = empty_ledger()
+    let checking = add_account(mut ledger, "Checking", .Checking, 10000)?
+    let brokerage = add_account(mut ledger, "Brokerage", .Investment, 250000)?
+    assert net_worth(ledger) == 260000
+    assert set_market_value(mut ledger, brokerage, 275000)
+    assert account_balance(ledger, brokerage) == 275000
+    assert net_worth(ledger) == 285000
+    assert !set_market_value(mut ledger, checking, 12000)
+    assert account_balance(ledger, checking) == 10000
 }

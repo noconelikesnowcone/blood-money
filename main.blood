@@ -5,15 +5,26 @@ fn draw(s: blood_money.Model, mut v: ui.View<blood_money.Msg>) {
     blood_money.draw(s, mut v)
 }
 
-fn load_or_seed(today: str) -> blood_money.Model needs { sql.Db } fails { sql.Error } {
+fn persist(s: blood_money.Model) needs { sql.Db } fails { sql.Error } {
+    save_ledger(s.ledger)?
+    save_started(blood_money.started_code(s))?
+}
+
+fn load_or_setup(today: str) -> blood_money.Model needs { sql.Db } fails { sql.Error } {
+    let started = load_started()?
     let ledger = load_ledger()?
-    if ledger.accounts.is_empty() && ledger.entries.is_empty() {
-        let seeded = blood_money.boot_sample(today)
-        save_ledger(seeded.ledger)?
-        seeded
-    } else {
-        blood_money.boot(today, move ledger, false)
+    if started == 0 {
+        if ledger.accounts.is_empty() && ledger.entries.is_empty() {
+            return blood_money.boot_setup(today)
+        }
+        if blood_money.is_sample_ledger(ledger) {
+            save_started(2)?
+            return blood_money.boot(today, move ledger, true)
+        }
+        save_started(1)?
+        return blood_money.boot(today, move ledger, false)
     }
+    blood_money.boot(today, move ledger, started == 2)
 }
 
 pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Random } {
@@ -21,7 +32,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Cloc
         let path = default_ledger_path()
         let today = today_iso()
         provide { sql.sqlite.Open(path, .{ trusted: true }) } {
-            let model = load_or_seed(today) catch {
+            let model = load_or_setup(today) catch {
                 err => {
                     std.sys.Stdio.eprintln("Blood Money could not open the ledger.")
                     std.sys.Stdio.eprintln(std.text.show(err))
@@ -31,7 +42,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Cloc
             ui.app.run("Blood Money", 920.0, 860.0, move model, draw, { mut s, move msg, mut _cmds =>
                 blood_money.apply(mut s, move msg)
                 if s.dirty {
-                    save_ledger(s.ledger) catch {
+                    persist(s) catch {
                         err => {
                             s.error = "Could not write the ledger file."
                             std.sys.Stdio.eprintln(std.text.show(err))

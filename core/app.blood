@@ -1,4 +1,4 @@
-/// Blood Money screens: overview, ledger, accounts, and the add-entry form.
+/// Blood Money screens: overview, ledger, accounts, and notes.
 namespace blood_money
 
 @derive(Eq)
@@ -18,9 +18,19 @@ pub enum Msg {
     SaveEntry
     SaveAccount
     Void { id: i64 }
-    GoAdd
+    OpenEntryDialog
+    CloseEntryDialog
     Journal { value: str }
     SaveJournal
+    StartClean
+    LoadSample
+    PickInvestment { id: i64 }
+    MarketValue { value: str }
+    UpdateMarket
+    ArmVoid { id: i64 }
+    DismissNotice
+    OpenAccountDialog
+    CloseAccountDialog
 }
 
 pub struct Model {
@@ -40,12 +50,18 @@ pub struct Model {
     pub status: str = ""
     pub error: str = ""
     pub sample: bool = false
+    pub setup: bool = false
     pub today: str = "2026-12-29"
     pub dirty: bool = false
     pub journal: str = ""
     pub journal_draft: str = ""
     pub notes_doc: Option<ui.SharedDocument> = .None
     pub notes_pane: Option<ui.authority.Owner> = .None
+    pub market_id: i64 = 0
+    pub market_value: str = ""
+    pub void_armed: i64 = 0
+    pub account_dialog: bool = false
+    pub entry_dialog: bool = false
 }
 
 priv fn open_notes(move text: str) -> (Option<ui.SharedDocument>, Option<ui.authority.Owner>) {
@@ -88,8 +104,34 @@ priv fn pad(text: str) -> str {
     out
 }
 
+priv fn cents_input(cents: i64) -> str {
+    let neg = cents < 0
+    let n = if cents == std.i64.MIN { std.i64.MAX } else if neg { -cents } else { cents }
+    let out = if neg { "-" } else { "" }
+    std.text.push_i64(mut out, n / 100)
+    out.push(".")
+    let rem = n % 100
+    if rem < 10 { out.push("0") }
+    std.text.push_i64(mut out, rem)
+    out
+}
+
 pub fn boot_sample(today: str) -> Model {
     boot(today, seed_sample(today), true)
+}
+
+pub fn boot_clean(today: str) -> Model {
+    boot(today, empty_ledger(), false)
+}
+
+pub fn boot_setup(today: str) -> Model {
+    let s = boot_clean(today)
+    s.setup = true
+    s
+}
+
+pub fn started_code(s: Model) -> i64 {
+    if s.setup { 0 } else if s.sample { 2 } else { 1 }
 }
 
 priv fn palette() -> serumui.Palette {
@@ -97,49 +139,75 @@ priv fn palette() -> serumui.Palette {
 }
 
 priv fn tab_width(v: ui.View<Msg>) -> f32 {
-    let w = v.vp().w - 32.0
+    let w = v.vp().w - 40.0
     if w < 280.0 { 280.0 } else { w }
 }
 
 pub fn draw(s: Model, mut v: ui.View<Msg>) {
     let p = palette()
-    let root_st = v.style(ui.Style { pad: ui.Insets.all(16.0), bg: .Some(p.bg) })
+    let root_st = v.style(ui.Style { pad: ui.Insets.all(20.0), bg: .Some(p.bg) })
     let tabs_w = tab_width(v)
-    v.col("root", ui.Box { gap: 12.0, h: .Fill, style: root_st }) { mut v =>
-        draw_header(s, mut v, p)
-        serumui.components.tabs(mut v, "tabs", ["Overview", "Ledger", "Accounts", "Add", "Notes"], s.tab, tabs_w, p, { i => Msg.Tab { ix: i } })
-        v.scroll("body-${s.tab}", ui.Box { h: .Fill, gap: 12.0 }) { mut v =>
-            match s.tab {
-                1 => draw_ledger(s, mut v, p)
-                2 => draw_accounts(s, mut v, p)
-                3 => draw_add(s, mut v, p)
-                4 => draw_notes(s, mut v, p)
-                _ => draw_overview(s, mut v, p)
+    v.stack("shell", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.col("root", ui.Box { gap: 16.0, h: .Fill, style: root_st }) { mut v =>
+            draw_header(s, mut v, p)
+            if s.setup {
+                draw_setup(mut v, p)
+            } else {
+                serumui.components.tabs(mut v, "tabs", ["Overview ", "Ledger ", "Accounts ", "Notes "], s.tab, tabs_w, p, { i => Msg.Tab { ix: i } })
+                v.scroll("body-${s.tab}", ui.Box { h: .Fill, gap: 16.0 }) { mut v =>
+                    match s.tab {
+                        1 => draw_ledger(s, mut v, p)
+                        2 => draw_accounts(s, mut v, p)
+                        3 => draw_notes(s, mut v, p)
+                        _ => draw_overview(s, mut v, p)
+                    }
+                }
             }
+        }
+        if s.account_dialog {
+            draw_account_dialog(s, mut v, p)
+        } else if s.entry_dialog {
+            draw_entry_dialog(s, mut v, p)
         }
     }
 }
 
+priv fn draw_setup(mut v: ui.View<Msg>, p: serumui.Palette) {
+    serumui.components.card(mut v, "setup", "Welcome ", "First launch ", p) { mut v =>
+        let body = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: .Some(p.text) })
+        v.text("setup-copy", "Start with an empty ledger, or load the sample to explore the screens. ", body)
+        serumui.components.button(mut v, "start-clean", "Start clean ", serumui.components.ButtonSpec { kind: .Primary, size: .Md, fill: true }, p, .StartClean)
+        serumui.components.button(mut v, "load-sample", "Load sample ", serumui.components.ButtonSpec { kind: .Secondary, size: .Md, fill: true }, p, .LoadSample)
+    }
+}
+
 priv fn draw_header(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
-    v.row("header", ui.Box { h: .Hug, gap: 10.0, align: .Center }) { mut v =>
-        v.col("brand", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+    v.row("header", ui.Box { h: .Hug, gap: 12.0, align: .Center }) { mut v =>
+        v.col("brand", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
             let title_st = v.style(ui.Style { font: ui.Font.sized(22.0, ui.FACE_SEMIBOLD), color: .Some(p.text) })
             v.text("title", "Blood Money ", title_st)
             let sub_st = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(p.muted) })
             v.text("subtitle", "Track accounts, spending, and transfers. ", sub_st)
         }
+        if s.sample {
+            serumui.components.status_dot(mut v, "live", "Sample ", .Warn, p)
+        } else if s.setup {
+            serumui.components.status_dot(mut v, "live", "New ledger ", .Accent, p)
+        } else {
+            serumui.components.status_dot(mut v, "live", "Live ", .Ok, p)
+        }
         serumui.components.badge(mut v, "worth", pad(format_cents(net_worth(s.ledger))), .Ok, p)
     }
     if s.sample {
-        let note_st = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(p.muted) })
-        v.text("sample", "Sample ledger loaded so the overview is usable. ", note_st)
+        v.row("sample-row", ui.Box { h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+            serumui.components.badge(mut v, "sample", "Sample ledger ", .Warn, p)
+            serumui.components.button(mut v, "sample-clean", "Start clean ", serumui.components.ButtonSpec { kind: .Ghost, size: .Sm }, p, .StartClean)
+        }
     }
     if !s.error.is_empty() {
-        let err_st = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_MEDIUM), color: .Some(p.danger) })
-        v.text("error", pad(s.error), err_st)
+        serumui.components.toast(mut v, "notice", "Could not save ", pad(s.error), .Danger, p, .DismissNotice, "Dismiss ")
     } else if !s.status.is_empty() {
-        let ok_st = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(p.ok) })
-        v.text("status", pad(s.status), ok_st)
+        serumui.components.toast(mut v, "notice", pad(s.status), "", .Ok, p, .DismissNotice, "Dismiss ")
     }
 }
 
@@ -147,15 +215,29 @@ priv fn draw_overview(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
     let month = month_prefix(s.today)
     let spend = month_spend(s.ledger, month)
     let income = month_income(s.ledger, month)
-    serumui.components.card(mut v, "month", "This month ", month, p) { mut v =>
+    let left = income - spend
+    v.row("kpis", ui.Box { w: .Fill, h: .Hug, gap: 12.0 }) { mut v =>
+        serumui.components.stat_card(mut v, "kpi-worth", "Net worth ", pad(format_cents(net_worth(s.ledger))), "All accounts ", true, p)
+        serumui.components.stat_card(mut v, "kpi-income", "Income ", pad(format_cents(income)), pad(month), true, p)
+        serumui.components.stat_card(mut v, "kpi-spend", "Spending ", pad(format_cents(spend)), pad(month), spend == 0, p)
+        serumui.components.stat_card(mut v, "kpi-left", "Left after spending ", pad(format_cents(left)), if left >= 0 { "On track " } else { "Overspent " }, left >= 0, p)
+    }
+    let spend_ratio = if income <= 0 {
+        if spend > 0 { 1.0 } else { 0.0 }
+    } else {
+        let ratio = spend.to_f32() / income.to_f32()
+        if ratio > 1.0 { 1.0 } else { ratio }
+    }
+    serumui.components.card(mut v, "month", "This month ", pad(month), p) { mut v =>
+        serumui.components.progress_bar(mut v, "spend-bar", spend_ratio, "Spending vs income ", p)
         metric_row(mut v, "income", "Income ", pad(format_cents(income)), p)
         metric_row(mut v, "spend", "Spending ", pad(format_cents(spend)), p)
-        metric_row(mut v, "left", "Left after spending ", pad(format_cents(income - spend)), p)
+        metric_row(mut v, "left", "Left after spending ", pad(format_cents(left)), p)
     }
     serumui.components.card(mut v, "cats", "Spending by category ", "This month ", p) { mut v =>
         let rows = category_spend(s.ledger, month)
         if rows.is_empty() {
-            serumui.components.empty_state(mut v, "no-spend", "No spending yet ", "Add a purchase to see where the month is going. ", p, .GoAdd, "Add entry ")
+            serumui.components.empty_state(mut v, "no-spend", "No spending yet ", "Add a purchase to see where the month is going. ", p, .OpenEntryDialog, "Add entry ")
         } else {
             for i in 0..rows.len() {
                 v.row_ix(i, ui.Box { h: .Hug, gap: 8.0, align: .Center }) { mut v =>
@@ -165,14 +247,15 @@ priv fn draw_overview(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
             }
         }
     }
-    serumui.components.card(mut v, "accts", "Accounts ", "Current balances ", p) { mut v =>
+    serumui.components.card(mut v, "accts", "Accounts ", "Current balances and market values ", p) { mut v =>
         if s.ledger.accounts.is_empty() {
-            serumui.components.empty_state(mut v, "no-acct", "No accounts yet ", "Add checking, cash, or savings to start tracking. ", p, .Tab { ix: 2 }, "Add account ")
+            serumui.components.empty_state(mut v, "no-acct", "No accounts yet ", "Add checking, petty cash, gift cards, or investments to start tracking. ", p, .OpenAccountDialog, "Add account ")
         } else {
             for i in 0..s.ledger.accounts.len() {
                 let a = s.ledger.accounts[i].clone()
                 v.row_ix(i, ui.Box { h: .Hug, gap: 8.0, align: .Center }) { mut v =>
-                    metric_label(mut v, "name", "${a.name} · ${kind_label(a.kind)} ", p)
+                    metric_label(mut v, "name", pad(a.name), p)
+                    serumui.components.badge(mut v, "kind", pad(kind_label(a.kind)), .Neutral, p)
                     metric_value(mut v, "amt", pad(format_cents(account_balance(s.ledger, a.id))), p)
                 }
             }
@@ -181,8 +264,21 @@ priv fn draw_overview(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
 }
 
 priv fn draw_ledger(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
+    v.row("ledger-toolbar", ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center }) { mut v =>
+        v.col("ledger-heading", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+            let title_st = v.style(ui.Style { font: ui.Font.sized(16.0, ui.FACE_SEMIBOLD), color: .Some(p.text) })
+            v.text("ledger-title", "Ledger ", title_st)
+            let sub_st = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(p.muted) })
+            v.text("ledger-sub", "Spending, income, and transfers ", sub_st)
+        }
+        serumui.components.button(mut v, "open-entry", "Add entry ", serumui.components.ButtonSpec { kind: .Primary, size: .Md }, p, .OpenEntryDialog)
+    }
+    if s.ledger.accounts.is_empty() {
+        serumui.components.empty_state(mut v, "need-acct", "Add an account first ", "Entries need a checking, petty cash, savings, credit, gift card, digital cash, or investment account. ", p, .OpenAccountDialog, "Add account ")
+        return
+    }
     if live_entry_count(s.ledger) == 0 && s.ledger.entries.is_empty() {
-        serumui.components.empty_state(mut v, "empty-ledger", "No entries yet ", "Record a paycheck, a bill, or a transfer between accounts. ", p, .GoAdd, "Add entry ")
+        serumui.components.empty_state(mut v, "empty-ledger", "No entries yet ", "Record a paycheck, a bill, or a transfer between accounts. ", p, .OpenEntryDialog, "Add entry ")
         return
     }
     let i = s.ledger.entries.len()
@@ -191,57 +287,130 @@ priv fn draw_ledger(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
         let e = s.ledger.entries[i].clone()
         let key = "entry-${e.id}"
         serumui.components.card(mut v, key, pad(e.payee), entry_detail(s.ledger, e), p) { mut v =>
-            metric_value(mut v, "amt", pad(signed_amount(e)), p)
+            v.row("meta", ui.Box { h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                serumui.components.badge(mut v, "kind", pad(entry_label(e.kind)), entry_tone(e.kind), p)
+                metric_value(mut v, "amt", pad(signed_amount(e)), p)
+            }
             if e.voided {
                 serumui.components.badge(mut v, "voided", "Voided ", .Neutral, p)
             } else {
-                serumui.components.button(mut v, "void", "Void ", serumui.components.ButtonSpec { kind: .Ghost, size: .Sm }, p, .Void { id: e.id })
+                serumui.components.confirm_button(mut v, "void", "Void ", s.void_armed == e.id, p, .ArmVoid { id: e.id }, .Void { id: e.id })
             }
         }
     }
 }
 
 priv fn draw_accounts(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
+    v.row("acct-toolbar", ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center }) { mut v =>
+        v.col("acct-heading", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+            let title_st = v.style(ui.Style { font: ui.Font.sized(16.0, ui.FACE_SEMIBOLD), color: .Some(p.text) })
+            v.text("acct-title", "Accounts ", title_st)
+            let sub_st = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(p.muted) })
+            v.text("acct-sub", "Balances and market values ", sub_st)
+        }
+        serumui.components.button(mut v, "open-acct", "Add account ", serumui.components.ButtonSpec { kind: .Primary, size: .Md }, p, .OpenAccountDialog)
+    }
     if s.ledger.accounts.is_empty() {
-        serumui.components.empty_state(mut v, "empty-acct", "No accounts yet ", "Create the first account, then record spending against it. ", p, .Tab { ix: 2 }, "Add account ")
+        serumui.components.empty_state(mut v, "empty-acct", "No accounts yet ", "Create the first account, then record spending against it. ", p, .OpenAccountDialog, "Add account ")
     } else {
         for i in 0..s.ledger.accounts.len() {
             let a = s.ledger.accounts[i].clone()
-            serumui.components.card(mut v, "acct-${a.id}", pad(a.name), pad(kind_label(a.kind)), p) { mut v =>
+            let value_label = if is_investment(a.kind) { "Market value " } else { "Balance " }
+            serumui.components.card(mut v, "acct-${a.id}", pad(a.name), value_label, p) { mut v =>
+                serumui.components.badge(mut v, "kind", pad(kind_label(a.kind)), if is_investment(a.kind) { .Accent } else { .Neutral }, p)
                 metric_value(mut v, "bal", pad(format_cents(account_balance(s.ledger, a.id))), p)
+                if is_investment(a.kind) {
+                    if s.market_id == a.id {
+                        labeled_field(mut v, "market-${a.id}", "New market value ", s.market_value, p, { move value => Msg.MarketValue { value } })
+                        serumui.components.button(mut v, "save-mkt-${a.id}", "Update value ", serumui.components.ButtonSpec { kind: .Primary, size: .Sm, fill: true }, p, .UpdateMarket)
+                    } else {
+                        serumui.components.button(mut v, "pick-mkt-${a.id}", "Update value ", serumui.components.ButtonSpec { kind: .Secondary, size: .Sm }, p, .PickInvestment { id: a.id })
+                    }
+                }
             }
         }
     }
-    serumui.components.card(mut v, "new-acct", "New account ", "Checking, savings, cash, or credit ", p) { mut v =>
+}
+
+priv fn draw_account_dialog(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
+    let opening_label = if is_investment(kind_from_ix(s.account_kind_ix)) { "Market value " } else { "Opening balance " }
+    serumui.components.sheet(mut v, "acct-sheet", "Add account ", p, { mut v =>
+        let hint = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(p.muted) })
+        v.text("acct-hint", "Checking, savings, petty cash, credit, gift card, digital cash, or investment. ", hint)
+        if !s.error.is_empty() {
+            let err = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_MEDIUM), color: .Some(p.danger) })
+            v.text("acct-error", pad(s.error), err)
+        }
         labeled_field(mut v, "acct-name", "Name ", s.new_account_name, p, { move value => Msg.NewAccountName { value } })
-        ui.kit.segments(mut v, "acct-kind", ["Checking", "Savings", "Cash", "Credit"], s.account_kind_ix, 320.0, .Dark, { i => Msg.AccountKind { ix: i } })
-        labeled_field(mut v, "opening", "Opening balance ", s.opening, p, { move value => Msg.Opening { value } })
+        draw_kind_picks(s, mut v, p)
+        labeled_field(mut v, "opening", opening_label, s.opening, p, { move value => Msg.Opening { value } })
         serumui.components.button(mut v, "save-acct", "Add account ", serumui.components.ButtonSpec { kind: .Primary, size: .Md, fill: true }, p, .SaveAccount)
+        serumui.components.button(mut v, "cancel-acct", "Cancel ", serumui.components.ButtonSpec { kind: .Ghost, size: .Md, fill: true }, p, .CloseAccountDialog)
+    }, .CloseAccountDialog)
+}
+
+priv fn draw_kind_picks(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
+    let labels = ["Checking", "Savings", "Petty cash", "Credit", "Gift card", "Digital cash", "Investment"]
+    v.col("acct-kinds", ui.Box { h: .Hug, gap: 8.0 }) { mut v =>
+        v.row("acct-kinds-a", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+            for i in 0..4 {
+                let selected = s.account_kind_ix == i
+                let kind: serumui.components.ButtonKind = if selected { .Primary } else { .Secondary }
+                serumui.components.button(mut v, "kind-${i}", pad(labels[i]), serumui.components.ButtonSpec { kind, size: .Sm, fill: true }, p, .AccountKind { ix: i })
+            }
+        }
+        v.row("acct-kinds-b", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+            for i in 4..7 {
+                let selected = s.account_kind_ix == i
+                let kind: serumui.components.ButtonKind = if selected { .Primary } else { .Secondary }
+                serumui.components.button(mut v, "kind-${i}", pad(labels[i]), serumui.components.ButtonSpec { kind, size: .Sm, fill: true }, p, .AccountKind { ix: i })
+            }
+        }
     }
 }
 
-priv fn draw_add(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
-    if s.ledger.accounts.is_empty() {
-        serumui.components.empty_state(mut v, "need-acct", "Add an account first ", "Entries need a checking, cash, savings, or credit account. ", p, .Tab { ix: 2 }, "Go to accounts ")
-        return
+priv fn entry_tone(kind: EntryKind) -> serumui.components.BadgeTone {
+    match kind {
+        .Spend => .Danger
+        .Income => .Ok
+        .Transfer => .Link
     }
-    serumui.components.card(mut v, "form", "New entry ", "Spend, income, or a transfer ", p) { mut v =>
-        ui.kit.segments(mut v, "kind", ["Spend", "Income", "Transfer"], s.kind_ix, 280.0, .Dark, { i => Msg.Kind { ix: i } })
-        labeled_field(mut v, "amount", "Amount ", s.amount, p, { move value => Msg.Amount { value } })
-        labeled_field(mut v, "payee", "Payee ", s.payee, p, { move value => Msg.Payee { value } })
-        if !(entry_from_ix(s.kind_ix) is .Transfer) {
-            labeled_field(mut v, "category", "Category ", s.category, p, { move value => Msg.Category { value } })
+}
+
+priv fn draw_entry_dialog(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
+    serumui.components.sheet(mut v, "entry-sheet", "Add entry ", p, { mut v =>
+        if !s.error.is_empty() {
+            let err = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_MEDIUM), color: .Some(p.danger) })
+            v.text("entry-error", pad(s.error), err)
         }
-        labeled_field(mut v, "date", "Date ", s.date, p, { move value => Msg.Date { value } })
-        labeled_field(mut v, "note", "Note ", s.note, p, { move value => Msg.Note { value } })
-        section_label(mut v, "from", if entry_from_ix(s.kind_ix) is .Transfer { "From " } else { "Account " }, p)
-        draw_account_picks(s, mut v, p, false)
-        if entry_from_ix(s.kind_ix) is .Transfer {
-            section_label(mut v, "to", "To ", p)
-            draw_account_picks(s, mut v, p, true)
+        if s.ledger.accounts.is_empty() {
+            let hint = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(p.muted) })
+            v.text("need-acct-hint", "Entries need a checking, petty cash, savings, credit, gift card, digital cash, or investment account. ", hint)
+            v.row("entry-empty-actions", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+                serumui.components.button(mut v, "need-acct", "Add account ", serumui.components.ButtonSpec { kind: .Primary, size: .Md, fill: true }, p, .OpenAccountDialog)
+                serumui.components.button(mut v, "cancel-entry", "Cancel ", serumui.components.ButtonSpec { kind: .Ghost, size: .Md, fill: true }, p, .CloseEntryDialog)
+            }
+        } else {
+            serumui.components.tabs(mut v, "kind", ["Spend ", "Income ", "Transfer "], s.kind_ix, 280.0, p, { i => Msg.Kind { ix: i } })
+            labeled_field(mut v, "amount", "Amount ", s.amount, p, { move value => Msg.Amount { value } })
+            labeled_field(mut v, "payee", "Payee ", s.payee, p, { move value => Msg.Payee { value } })
+            if !(entry_from_ix(s.kind_ix) is .Transfer) {
+                labeled_field(mut v, "category", "Category ", s.category, p, { move value => Msg.Category { value } })
+            }
+            labeled_field(mut v, "date", "Date ", s.date, p, { move value => Msg.Date { value } })
+            labeled_field(mut v, "note", "Note ", s.note, p, { move value => Msg.Note { value } })
+            section_label(mut v, "from", if entry_from_ix(s.kind_ix) is .Transfer { "From " } else { "Account " }, p)
+            draw_account_picks(s, mut v, p, false)
+            if entry_from_ix(s.kind_ix) is .Transfer {
+                section_label(mut v, "to", "To ", p)
+                draw_account_picks(s, mut v, p, true)
+            }
+            v.row("entry-actions", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+                serumui.components.button(mut v, "save-entry", "Add entry ", serumui.components.ButtonSpec { kind: .Primary, size: .Md, fill: true }, p, .SaveEntry)
+                serumui.components.button(mut v, "cancel-entry", "Cancel ", serumui.components.ButtonSpec { kind: .Ghost, size: .Md, fill: true }, p, .CloseEntryDialog)
+            }
         }
-        serumui.components.button(mut v, "save-entry", "Save entry ", serumui.components.ButtonSpec { kind: .Primary, size: .Md, fill: true }, p, .SaveEntry)
-    }
+    }, .CloseEntryDialog)
 }
 
 priv fn draw_notes(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
@@ -264,7 +433,7 @@ priv fn draw_notes(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
         }
         labeled_field(mut v, "journal", "Note draft ", s.journal_draft, p, { move value => Msg.Journal { value } })
         serumui.components.button(mut v, "save-notes", "Save notes ", serumui.components.ButtonSpec { kind: .Primary, size: .Md, fill: true }, p, .SaveJournal)
-        serumui.components.button(mut v, "notes-add", "Add entry ", serumui.components.ButtonSpec { kind: .Secondary, size: .Md }, p, .GoAdd)
+        serumui.components.button(mut v, "notes-add", "Add entry ", serumui.components.ButtonSpec { kind: .Secondary, size: .Md }, p, .OpenEntryDialog)
     }
 }
 
@@ -342,17 +511,107 @@ pub fn apply(mut s: Model, move msg: Msg) {
         .Opening { value } => s.opening = value
         .Journal { value } => s.journal_draft = value
         .SaveJournal => save_journal(mut s)
-        .GoAdd => s.tab = 3
+        .StartClean => start_clean(mut s)
+        .LoadSample => load_sample(mut s)
+        .PickInvestment { id } => {
+            s.market_id = id
+            s.market_value = cents_input(account_balance(s.ledger, id))
+        }
+        .MarketValue { value } => s.market_value = value
+        .UpdateMarket => update_market(mut s)
+        .ArmVoid { id } => s.void_armed = id
+        .DismissNotice => {
+            s.status = ""
+            s.error = ""
+        }
+        .OpenAccountDialog => open_account_dialog(mut s)
+        .CloseAccountDialog => close_account_dialog(mut s)
+        .OpenEntryDialog => open_entry_dialog(mut s)
+        .CloseEntryDialog => close_entry_dialog(mut s)
         .Void { id } => {
             if void_entry(mut s.ledger, id) {
                 s.sample = false
                 s.dirty = true
+                s.void_armed = 0
                 s.status = "Entry voided."
             }
         }
         .SaveAccount => save_account(mut s)
         .SaveEntry => save_entry(mut s)
     }
+}
+
+priv fn reset_notes(mut s: Model, sample: bool) {
+    let journal = journal_seed(sample)
+    let (doc, pane) = open_notes(journal.clone())
+    s.journal = journal.clone()
+    s.journal_draft = journal
+    s.notes_doc = doc
+    s.notes_pane = pane
+}
+
+priv fn start_clean(mut s: Model) {
+    s.ledger = empty_ledger()
+    s.setup = false
+    s.sample = false
+    s.dirty = true
+    s.tab = 0
+    s.account_ix = 0
+    s.to_ix = 1
+    s.amount = ""
+    s.payee = ""
+    s.category = ""
+    s.note = ""
+    s.new_account_name = ""
+    s.opening = ""
+    s.market_id = 0
+    s.market_value = ""
+    s.void_armed = 0
+    s.account_dialog = false
+    s.entry_dialog = false
+    s.error = ""
+    s.status = "Clean ledger ready. Add an account to begin."
+    reset_notes(mut s, false)
+}
+
+priv fn load_sample(mut s: Model) {
+    s.ledger = seed_sample(s.today)
+    s.setup = false
+    s.sample = true
+    s.dirty = true
+    s.tab = 0
+    s.account_ix = 0
+    s.to_ix = 1
+    s.market_id = 0
+    s.market_value = ""
+    s.void_armed = 0
+    s.account_dialog = false
+    s.entry_dialog = false
+    s.error = ""
+    s.status = "Sample ledger loaded."
+    reset_notes(mut s, true)
+}
+
+priv fn update_market(mut s: Model) {
+    if s.market_id == 0 {
+        s.error = "Choose an investment account first."
+        return
+    }
+    let value = parse_cents(s.market_value) catch {
+        err => {
+            s.error = amount_error_text(err)
+            return
+        }
+    }
+    if !set_market_value(mut s.ledger, s.market_id, value) {
+        s.error = "Market value can only be updated on an investment account."
+        return
+    }
+    s.market_value = ""
+    s.market_id = 0
+    s.sample = false
+    s.dirty = true
+    s.status = "Market value updated."
 }
 
 priv fn save_journal(mut s: Model) {
@@ -370,6 +629,48 @@ priv fn save_journal(mut s: Model) {
     s.notes_doc = doc
     s.notes_pane = pane
     s.status = "Notes saved."
+}
+
+priv fn open_account_dialog(mut s: Model) {
+    s.tab = 2
+    s.account_dialog = true
+    s.entry_dialog = false
+    s.new_account_name = ""
+    s.opening = ""
+    s.account_kind_ix = 0
+    s.error = ""
+}
+
+priv fn open_entry_dialog(mut s: Model) {
+    s.tab = 1
+    s.entry_dialog = true
+    s.account_dialog = false
+    s.kind_ix = 0
+    s.amount = ""
+    s.payee = ""
+    s.category = ""
+    s.note = ""
+    s.date = s.today.clone()
+    s.account_ix = 0
+    s.to_ix = if s.ledger.accounts.len() > 1 { 1 } else { 0 }
+    s.error = ""
+}
+
+priv fn close_entry_dialog(mut s: Model) {
+    s.entry_dialog = false
+    s.kind_ix = 0
+    s.amount = ""
+    s.payee = ""
+    s.category = ""
+    s.note = ""
+    s.date = s.today.clone()
+}
+
+priv fn close_account_dialog(mut s: Model) {
+    s.account_dialog = false
+    s.new_account_name = ""
+    s.opening = ""
+    s.account_kind_ix = 0
 }
 
 priv fn save_account(mut s: Model) {
@@ -396,6 +697,8 @@ priv fn save_account(mut s: Model) {
     s.dirty = true
     s.status = "Account added."
     s.tab = 2
+    s.account_dialog = false
+    s.account_kind_ix = 0
 }
 
 priv fn save_entry(mut s: Model) {
@@ -428,4 +731,5 @@ priv fn save_entry(mut s: Model) {
     s.dirty = true
     s.status = "Entry saved."
     s.tab = 1
+    s.entry_dialog = false
 }

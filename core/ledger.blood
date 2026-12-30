@@ -2,7 +2,7 @@
 namespace blood_money
 
 @derive(Copy, Eq, Show)
-pub enum AccountKind { Checking, Savings, Cash, Credit }
+pub enum AccountKind { Checking, Savings, Cash, Credit, GiftCard, DigitalCash, Investment }
 
 @derive(Copy, Eq, Show)
 pub enum EntryKind { Spend, Income, Transfer }
@@ -52,8 +52,11 @@ pub fn kind_label(kind: AccountKind) -> str {
     match kind {
         .Checking => "Checking"
         .Savings => "Savings"
-        .Cash => "Cash"
+        .Cash => "Petty cash"
         .Credit => "Credit"
+        .GiftCard => "Gift card"
+        .DigitalCash => "Digital cash"
+        .Investment => "Investment"
     }
 }
 
@@ -62,8 +65,15 @@ pub fn kind_from_ix(ix: u64) -> AccountKind {
         1 => .Savings
         2 => .Cash
         3 => .Credit
+        4 => .GiftCard
+        5 => .DigitalCash
+        6 => .Investment
         _ => .Checking
     }
+}
+
+pub fn is_investment(kind: AccountKind) -> bool {
+    kind is .Investment
 }
 
 pub fn entry_label(kind: EntryKind) -> str {
@@ -188,6 +198,18 @@ pub fn net_worth(ledger: Ledger) -> i64 {
     n
 }
 
+pub fn set_market_value(mut ledger: Ledger, id: i64, value: i64) -> bool {
+    for i in 0..ledger.accounts.len() {
+        if ledger.accounts[i].id == id {
+            if !is_investment(ledger.accounts[i].kind) { return false }
+            let current = account_balance(ledger, id)
+            ledger.accounts[i].opening_cents += value - current
+            return true
+        }
+    }
+    false
+}
+
 pub fn month_spend(ledger: Ledger, month: str) -> i64 {
     let n = 0
     for e in ledger.entries {
@@ -253,6 +275,19 @@ priv fn sort_spend(mut rows: Vec<(str, i64)>) {
 
 pub fn month_prefix(today: str) -> str {
     if today.len() >= 7 { today[0..7].clone() } else { today.clone() }
+}
+
+pub fn is_sample_ledger(ledger: Ledger) -> bool {
+    if ledger.accounts.len() != 3 || ledger.entries.len() != 5 { return false }
+    if ledger.accounts[0].name != "Everyday checking" { return false }
+    if ledger.accounts[1].name != "Rainy day" { return false }
+    if ledger.accounts[2].name != "Wallet" { return false }
+    if ledger.entries[0].payee != "Northline Studio" { return false }
+    if ledger.entries[1].payee != "Oak & Pine Rent" { return false }
+    if ledger.entries[2].payee != "Harbor Market" { return false }
+    if ledger.entries[3].payee != "Corner Noodles" { return false }
+    if ledger.entries[4].payee != "Transfer" { return false }
+    true
 }
 
 pub fn seed_sample(today: str) -> Ledger {
