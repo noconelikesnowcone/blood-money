@@ -10,12 +10,13 @@ The native app stores the ledger in SQLite. A browser preview of the same Blood 
 - Browse the ledger, add an entry, and void an entry
 - Add checking, savings, petty cash, credit, gift card, digital cash, or investment accounts
 - Update an investment account's market value
-- Record a spend, income, or transfer with an amount, payee, category, date, and note
+- Record a spend, income, or transfer with a money pad, payee, category, calendar date, and note
 - Open the Notes tab for the multiline ledger notes editor
+- Use Studio on laptops and desktops, and Desk on phones
 
-The screens use Serum UI on the Crimson Nocturne palette: `stat_card`, `tabs`, `card`, `badge`, `button`, `confirm_button`, `toast`, `empty_state`, `status_dot`, `progress_bar`, `sheet`, and `text_editor`. Add account and Add entry each open a Serum UI `sheet` with the matching form. The Notes tab uses Serum UI `text_editor`. Blood 0.0.27 draws that editor but does not route typing into it, so the Notes tab saves a draft into the editor.
+The screens use Serum UI on the Crimson Nocturne palette. Wide windows use the Studio layout: a side rail, KPI cards, and tables. Narrow windows use the Desk layout: a bento overview and floating dock, with a spotlight navbar on wider phones and tablets. Add account and Add entry each open a Serum UI `sheet`. Money values use a 10-digit pad that also accepts the keyboard. Dates use a month grid. The Notes tab uses Serum UI `text_editor`. Blood 0.0.27 draws that editor but does not route typing into it, so the Notes tab saves a draft into the editor.
 
-Investment accounts keep a market value and count that value toward net worth. Existing Cash accounts are shown as petty cash. Digital cash covers balances such as Apple Cash.
+Investment accounts keep a market value and count that value toward net worth. Credit accounts keep a debt balance: spending raises the debt, and a transfer to the card is a payment that reduces it. Existing Cash accounts are shown as petty cash. Digital cash covers balances such as Apple Cash.
 
 Amounts are stored as integer cents. The first launch asks whether to start with a clean ledger or load the labeled sample. A sample ledger can be cleared later with Start clean.
 

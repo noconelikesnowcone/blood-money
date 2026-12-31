@@ -39,7 +39,9 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Cloc
                     return 1
                 }
             }
-            ui.app.run("Blood Money", 920.0, 860.0, move model, draw, { mut s, move msg, mut _cmds =>
+            ui.app.run("Blood Money", 920.0, 860.0, move model, draw, { mut s, move msg, mut cmds =>
+                let open_sheet = blood_money.opens_money_sheet(msg)
+                let take_focus = blood_money.live_pad_msg(msg)
                 blood_money.apply(mut s, move msg)
                 if s.dirty {
                     persist(s) catch {
@@ -50,6 +52,14 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Cloc
                         }
                     }
                     s.dirty = false
+                }
+                if open_sheet {
+                    cmds.send(.FocusMoney)
+                }
+                if take_focus {
+                    if blood_money.money_focus(s) is .Some(id) {
+                        cmds.focus(id)
+                    }
                 }
             })
         } catch {

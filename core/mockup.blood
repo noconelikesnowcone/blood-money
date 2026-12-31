@@ -1,0 +1,577 @@
+/// Clickable SerumUI mockups for Blood Money.
+namespace blood_money
+
+@derive(Eq)
+pub enum MockMsg {
+    Which { ix: u64 }
+    Tab { ix: u64 }
+    Kind { ix: u64 }
+    Account { ix: u64 }
+    AccountKind { ix: u64 }
+    Amount { value: str }
+    AmountDigit { digit: u64 }
+    AmountDot
+    AmountBack
+    Payee { value: str }
+    Category { value: str }
+    Note { value: str }
+    NewAccountName { value: str }
+    Opening { value: str }
+    OpeningDigit { digit: u64 }
+    OpeningDot
+    OpeningBack
+    PickDay { day: u64 }
+    PickRow { ix: u64 }
+    OpenEntry
+    CloseEntry
+    OpenAccount
+    CloseAccount
+    ToggleSidebar
+    FocusMoney
+}
+
+pub struct Mock {
+    pub which: u64 = 0
+    pub tab: u64 = 0
+    pub kind_ix: u64 = 0
+    pub account_ix: u64 = 0
+    pub account_kind_ix: u64 = 0
+    pub amount: str = "64.75"
+    pub payee: str = "Harbor Market"
+    pub category: str = "Groceries"
+    pub note: str = ""
+    pub new_account_name: str = ""
+    pub opening: str = ""
+    pub day: u64 = 29
+    pub selected_row: u64 = 0
+    pub entry_open: bool = false
+    pub account_open: bool = false
+    pub sidebar_open: bool = true
+}
+
+pub fn mock_boot() -> Mock {
+    Mock {}
+}
+
+priv fn mock_pad(text: str) -> str {
+    let out = text.clone()
+    out.push(" ")
+    out
+}
+
+priv fn mock_palette() -> serumui.Palette {
+    serumui.palette(ui.tokens.Theme.Dark, .CrimsonNocturne)
+}
+
+priv fn iso_day(day: u64) -> str {
+    let out = "2026-12-"
+    if day < 10 { out.push("0") }
+    std.text.push_u64(mut out, day)
+    out
+}
+
+priv fn pretty_day(day: u64) -> str {
+    let out = "December "
+    std.text.push_u64(mut out, day)
+    out.push(", 2026")
+    out
+}
+
+priv fn nav_width(v: ui.View<MockMsg>) -> f32 {
+    let w = v.vp().w - 40.0
+    if w < 320.0 { 320.0 } else { w }
+}
+
+priv fn ledger_rows() -> Vec<Vec<str>> {
+    let rows: Vec<Vec<str>> = []
+    rows.push(["2026-12-21 ", "Transfer ", "$400.00 "])
+    rows.push(["2026-12-18 ", "Corner Noodles ", "-$12.50 "])
+    rows.push(["2026-12-14 ", "Harbor Market ", "-$64.75 "])
+    rows.push(["2026-12-08 ", "Oak & Pine Rent ", "-$1,860.42 "])
+    rows.push(["2026-12-02 ", "Northline Studio ", "$5,200.00 "])
+    rows
+}
+
+priv fn account_rows() -> Vec<Vec<str>> {
+    let rows: Vec<Vec<str>> = []
+    rows.push(["Everyday checking ", "Checking ", "$2,208.38 "])
+    rows.push(["Rainy day ", "Savings ", "$12,900.00 "])
+    rows.push(["Wallet ", "Petty cash ", "$71.50 "])
+    rows
+}
+
+pub fn mock_draw(s: Mock, mut v: ui.View<MockMsg>) {
+    let p = mock_palette()
+    let root_st = v.style(ui.Style { pad: ui.Insets.all(16.0), bg: .Some(p.bg) })
+    v.stack("shell", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.col("root", ui.Box { gap: 12.0, h: .Fill, style: root_st }) { mut v =>
+            draw_gallery(s, mut v, p)
+            if s.which == 0 {
+                draw_studio(s, mut v, p)
+            } else {
+                draw_desk(s, mut v, p)
+            }
+        }
+        if s.account_open {
+            draw_account_sheet(s, mut v, p)
+        } else if s.entry_open {
+            draw_entry_sheet(s, mut v, p)
+        }
+    }
+}
+
+priv fn draw_gallery(s: Mock, mut v: ui.View<MockMsg>, p: serumui.Palette) {
+    v.row("gallery", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+        let title_st = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_MEDIUM), color: .Some(p.muted) })
+        v.text("gallery-label", "Mockups ", title_st)
+        serumui.components.button(
+            mut v, "mock-a", "Studio ",
+            serumui.components.ButtonSpec { kind: if s.which == 0 { .Primary } else { .Secondary }, size: .Sm },
+            p, .Which { ix: 0 }
+        )
+        serumui.components.button(
+            mut v, "mock-b", "Desk ",
+            serumui.components.ButtonSpec { kind: if s.which == 1 { .Primary } else { .Secondary }, size: .Sm },
+            p, .Which { ix: 1 }
+        )
+        v.space()
+        serumui.components.badge(mut v, "kit", "SerumUI ", .Accent, p)
+    }
+}
+
+priv fn draw_studio(s: Mock, mut v: ui.View<MockMsg>, p: serumui.Palette) {
+    let side_w: f32 = if s.sidebar_open { 188.0 } else { 64.0 }
+    let shell_st = v.style(ui.Style {
+        bg: .Some(p.surface)
+        border: .Some(p.border)
+        border_w: p.border_w
+        radius: 12.0
+        clip_children: true
+    })
+    v.row("studio", ui.Box { w: .Fill, h: .Fill, style: shell_st }) { mut v =>
+        draw_studio_rail(s, mut v, p, side_w)
+        v.col("studio-main", ui.Box { w: .Fill, h: .Fill, gap: 14.0, pad: ui.Insets.all(16.0) }) { mut v =>
+            draw_studio_header(s, mut v, p)
+            v.scroll("studio-body-${s.tab}", ui.Box { h: .Fill, gap: 14.0 }) { mut v =>
+                match s.tab {
+                    1 => draw_ledger_table(s, mut v, p)
+                    2 => draw_accounts_table(s, mut v, p)
+                    3 => draw_notes_card(mut v, p)
+                    _ => draw_studio_overview(mut v, p)
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_studio_rail(s: Mock, mut v: ui.View<MockMsg>, p: serumui.Palette, side_w: f32) {
+    let rail_st = v.style(ui.Style {
+        bg: .Some(p.sunken)
+        border: .Some(p.border)
+        border_w: 1.0
+        pad: ui.Insets.all(10.0)
+    })
+    v.col("rail", ui.Box { w: .Fixed { pt: side_w }, h: .Fill, gap: 6.0, style: rail_st }) { mut v =>
+        let brand_st = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD), color: .Some(p.text) })
+        v.text("rail-brand", if s.sidebar_open { "Blood Money " } else { "BM " }, brand_st)
+        let labels = ["Overview ", "Ledger ", "Accounts ", "Notes "]
+        for i in 0..4 {
+            let selected = s.tab == i
+            serumui.components.button(
+                mut v, "rail-${i}", if s.sidebar_open { labels[i] } else { "${i + 1} " },
+                serumui.components.ButtonSpec { kind: if selected { .Primary } else { .Ghost }, size: .Sm, fill: true },
+                p, .Tab { ix: i }
+            )
+        }
+        v.space()
+        serumui.components.button(
+            mut v, "rail-toggle", if s.sidebar_open { "Collapse " } else { "Open " },
+            serumui.components.ButtonSpec { kind: .Ghost, size: .Sm, fill: true },
+            p, .ToggleSidebar
+        )
+    }
+}
+
+priv fn draw_studio_header(s: Mock, mut v: ui.View<MockMsg>, p: serumui.Palette) {
+    v.row("studio-head", ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
+        v.col("studio-titles", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+            let title_st = v.style(ui.Style { font: ui.Font.sized(20.0, ui.FACE_SEMIBOLD), color: .Some(p.text) })
+            v.text("studio-title", studio_title(s.tab), title_st)
+            let sub_st = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(p.muted) })
+            v.text("studio-sub", "Sample ledger · December 2026 ", sub_st)
+        }
+        serumui.components.status_dot(mut v, "studio-live", "Sample ", .Warn, p)
+        serumui.components.badge(mut v, "studio-worth", "$15,179.88 ", .Ok, p)
+        serumui.components.button(mut v, "studio-add", "Add entry ", serumui.components.ButtonSpec { kind: .Primary, size: .Md }, p, .OpenEntry)
+        serumui.components.button(mut v, "studio-acct", "Add account ", serumui.components.ButtonSpec { kind: .Secondary, size: .Md }, p, .OpenAccount)
+    }
+}
+
+priv fn studio_title(tab: u64) -> str {
+    match tab {
+        1 => "Ledger "
+        2 => "Accounts "
+        3 => "Notes "
+        _ => "Overview "
+    }
+}
+
+priv fn draw_studio_overview(mut v: ui.View<MockMsg>, p: serumui.Palette) {
+    v.row("studio-kpis-a", ui.Box { w: .Fill, h: .Hug, gap: 10.0 }) { mut v =>
+        serumui.components.stat_card(mut v, "s-worth", "Net worth ", "$15,179.88 ", "All accounts ", true, p)
+        serumui.components.stat_card(mut v, "s-income", "Income ", "$5,200.00 ", "December ", true, p)
+    }
+    v.row("studio-kpis-b", ui.Box { w: .Fill, h: .Hug, gap: 10.0 }) { mut v =>
+        serumui.components.stat_card(mut v, "s-spend", "Spending ", "$1,937.67 ", "December ", false, p)
+        serumui.components.stat_card(mut v, "s-left", "Left after spending ", "$3,262.33 ", "On track ", true, p)
+    }
+    serumui.components.card(mut v, "s-month", "This month ", "Spending against income ", p) { mut v =>
+        serumui.components.progress_bar(mut v, "s-bar", 0.37, "Spending vs income ", p)
+        serumui.components.sparkline(mut v, "s-spark", [8.0, 4.0, 18.0, 6.0, 12.0, 9.0, 22.0, 5.0, 14.0, 7.0, 11.0, 16.0], 420.0, 42.0, p)
+    }
+    serumui.components.card(mut v, "s-recent", "Recent entries ", "Newest first ", p) { mut v =>
+        serumui.components.data_table(
+            mut v, "s-recent-table", ["Date ", "Payee ", "Amount "], ledger_rows(), 0, p,
+            { i => MockMsg.PickRow { ix: i } }
+        )
+    }
+}
+
+priv fn draw_ledger_table(s: Mock, mut v: ui.View<MockMsg>, p: serumui.Palette) {
+    v.row("ledger-bar", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+        let title_st = v.style(ui.Style { font: ui.Font.sized(16.0, ui.FACE_SEMIBOLD), color: .Some(p.text) })
+        v.text("ledger-h", "All entries ", title_st)
+        v.space()
+        serumui.components.button(mut v, "ledger-add", "Add entry ", serumui.components.ButtonSpec { kind: .Primary, size: .Sm }, p, .OpenEntry)
+    }
+    serumui.components.data_table(
+        mut v, "ledger-table", ["Date ", "Payee ", "Amount "], ledger_rows(), s.selected_row, p,
+        { i => MockMsg.PickRow { ix: i } }
+    )
+}
+
+priv fn draw_accounts_table(s: Mock, mut v: ui.View<MockMsg>, p: serumui.Palette) {
+    v.row("acct-bar", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+        let title_st = v.style(ui.Style { font: ui.Font.sized(16.0, ui.FACE_SEMIBOLD), color: .Some(p.text) })
+        v.text("acct-h", "Accounts ", title_st)
+        v.space()
+        serumui.components.button(mut v, "acct-add", "Add account ", serumui.components.ButtonSpec { kind: .Primary, size: .Sm }, p, .OpenAccount)
+    }
+    serumui.components.data_table(
+        mut v, "acct-table", ["Name ", "Kind ", "Value "], account_rows(), s.selected_row, p,
+        { i => MockMsg.PickRow { ix: i } }
+    )
+}
+
+priv fn draw_notes_card(mut v: ui.View<MockMsg>, p: serumui.Palette) {
+    serumui.components.card(mut v, "notes", "Ledger notes ", "Paycheck, rent, and savings. ", p) { mut v =>
+        let body = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: .Some(p.text) })
+        v.text("notes-body", "December is on track after rent and the savings transfer. ", body)
+        serumui.components.button(mut v, "notes-add", "Add entry ", serumui.components.ButtonSpec { kind: .Secondary, size: .Sm }, p, .OpenEntry)
+    }
+}
+
+priv fn draw_desk(s: Mock, mut v: ui.View<MockMsg>, p: serumui.Palette) {
+    let width = nav_width(v)
+    serumui.components.spotlight_navbar(
+        mut v, "desk-nav", "Blood Money ", ["Overview ", "Ledger ", "Accounts ", "Notes "],
+        s.tab, width, p, { i => MockMsg.Tab { ix: i } }
+    )
+    v.row("desk-tools", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+        serumui.components.status_dot(mut v, "desk-live", "Sample ", .Warn, p)
+        serumui.components.badge(mut v, "desk-worth", "$15,179.88 ", .Ok, p)
+        v.space()
+        serumui.components.button(mut v, "desk-add", "Add entry ", serumui.components.ButtonSpec { kind: .Primary, size: .Md }, p, .OpenEntry)
+        serumui.components.button(mut v, "desk-acct", "Add account ", serumui.components.ButtonSpec { kind: .Secondary, size: .Md }, p, .OpenAccount)
+    }
+    v.scroll("desk-body-${s.tab}", ui.Box { h: .Fill, gap: 14.0 }) { mut v =>
+        match s.tab {
+            1 => draw_ledger_table(s, mut v, p)
+            2 => draw_accounts_table(s, mut v, p)
+            3 => draw_notes_card(mut v, p)
+            _ => draw_desk_overview(mut v, p)
+        }
+    }
+    v.row("desk-dock", ui.Box { w: .Fill, h: .Hug, justify: .Center }) { mut v =>
+        serumui.components.floating_dock(
+            mut v, "desk-dock-bar", ["Overview ", "Ledger ", "Accounts ", "Notes "],
+            s.tab, p, { i => MockMsg.Tab { ix: i } }
+        )
+    }
+}
+
+priv fn draw_desk_overview(mut v: ui.View<MockMsg>, p: serumui.Palette) {
+    serumui.components.bento_grid(
+        mut v, "desk-bento",
+        ["Net worth ", "Income ", "Spending ", "Left after spending "],
+        ["$15,179.88 ", "$5,200.00 this month ", "$1,937.67 this month ", "$3,262.33 on track "],
+        [true, false, false, true],
+        p, { _i => MockMsg.Tab { ix: 0 } }
+    )
+    v.row("desk-split", ui.Box { w: .Fill, h: .Hug, gap: 12.0 }) { mut v =>
+        serumui.components.card(mut v, "desk-cats", "Spending by category ", "December ", p) { mut v =>
+            metric_line(mut v, "c-house", "Housing ", "$1,860.42 ", p)
+            metric_line(mut v, "c-groc", "Groceries ", "$64.75 ", p)
+            metric_line(mut v, "c-dine", "Dining ", "$12.50 ", p)
+        }
+        serumui.components.card(mut v, "desk-accts", "Accounts ", "Balances ", p) { mut v =>
+            metric_line(mut v, "a-chk", "Everyday checking ", "$2,208.38 ", p)
+            metric_line(mut v, "a-sav", "Rainy day ", "$12,900.00 ", p)
+            metric_line(mut v, "a-cash", "Wallet ", "$71.50 ", p)
+        }
+    }
+}
+
+priv fn metric_line(mut v: ui.View<MockMsg>, key: str, label: str, value: str, p: serumui.Palette) {
+    v.row(key, ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+        let lab = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: .Some(p.text) })
+        v.row("lab", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+            v.text("t", label, lab)
+        }
+        let val = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD), color: .Some(p.text) })
+        v.text("v", value, val)
+    }
+}
+
+priv fn draw_entry_sheet(s: Mock, mut v: ui.View<MockMsg>, p: serumui.Palette) {
+    serumui.components.sheet(mut v, "entry-sheet", "Add entry ", p, { mut v =>
+        serumui.components.tabs(mut v, "kind", ["Spend ", "Income ", "Transfer "], s.kind_ix, 280.0, p, { i => MockMsg.Kind { ix: i } })
+        draw_money_pad(mut v, "amount", "Amount ", s.amount, p, true)
+        mock_labeled_field(mut v, "payee", "Payee ", s.payee, p, { move value => MockMsg.Payee { value } })
+        if s.kind_ix != 2 {
+            mock_labeled_field(mut v, "category", "Category ", s.category, p, { move value => MockMsg.Category { value } })
+        }
+        draw_date_picker(s, mut v, p)
+        mock_labeled_field(mut v, "note", "Note ", s.note, p, { move value => MockMsg.Note { value } })
+        mock_section_label(mut v, "from", if s.kind_ix == 2 { "From " } else { "Account " }, p)
+        draw_mock_account_picks(s, mut v, p)
+        v.row("entry-actions", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+            serumui.components.button(mut v, "save-entry", "Add entry ", serumui.components.ButtonSpec { kind: .Primary, size: .Md, fill: true }, p, .CloseEntry)
+            serumui.components.button(mut v, "cancel-entry", "Cancel ", serumui.components.ButtonSpec { kind: .Ghost, size: .Md, fill: true }, p, .CloseEntry)
+        }
+    }, .CloseEntry)
+}
+
+priv fn draw_date_picker(s: Mock, mut v: ui.View<MockMsg>, p: serumui.Palette) {
+    mock_section_label(mut v, "date", "Date ", p)
+    let chosen = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD), color: .Some(p.text) })
+    v.text("date-chosen", mock_pad(pretty_day(s.day)), chosen)
+    draw_month_grid(s, mut v, p)
+}
+
+priv fn draw_month_grid(s: Mock, mut v: ui.View<MockMsg>, p: serumui.Palette) {
+    serumui.components.card(mut v, "month-card", "December 2026 ", mock_pad(iso_day(s.day)), p) { mut v =>
+        let wd = ["Su ", "Mo ", "Tu ", "We ", "Th ", "Fr ", "Sa "]
+        v.row("wd", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+            for i in 0..7 {
+                let st = v.style(ui.Style { font: ui.Font.aligned(11.0, ui.FACE_MEDIUM, .Center), color: .Some(p.muted) })
+                v.text_box("wd-${i}", wd[i], .Fill, .Fixed { pt: 18.0 }, st)
+            }
+        }
+        for week in 0..6 {
+            v.row("wk-${week}", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+                for col in 0..7 {
+                    let cell = week * 7 + col
+                    if cell < 2 || cell >= 33 {
+                        v.spacer("blank-${cell}", .Fill, .Fixed { pt: 28.0 })
+                    } else {
+                        let day = cell - 1
+                        let selected = day == s.day
+                        serumui.components.button(
+                            mut v, "day-${day}", mock_pad("${day}"),
+                            serumui.components.ButtonSpec { kind: if selected { .Primary } else { .Ghost }, size: .Sm, fill: true },
+                            p, .PickDay { day }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_account_sheet(s: Mock, mut v: ui.View<MockMsg>, p: serumui.Palette) {
+    serumui.components.sheet(mut v, "acct-sheet", "Add account ", p, { mut v =>
+        mock_labeled_field(mut v, "acct-name", "Name ", s.new_account_name, p, { move value => MockMsg.NewAccountName { value } })
+        mock_section_label(mut v, "kind-lab", "Kind ", p)
+        serumui.components.highlight_grid(
+            mut v, "kinds",
+            ["Checking ", "Savings ", "Petty cash ", "Credit ", "Gift card ", "Digital cash ", "Investment "],
+            s.account_kind_ix, p, { i => MockMsg.AccountKind { ix: i } }
+        )
+        draw_money_pad(mut v, "opening", opening_label(s.account_kind_ix), s.opening, p, false)
+        serumui.components.button(mut v, "save-acct", "Add account ", serumui.components.ButtonSpec { kind: .Primary, size: .Md, fill: true }, p, .CloseAccount)
+        serumui.components.button(mut v, "cancel-acct", "Cancel ", serumui.components.ButtonSpec { kind: .Ghost, size: .Md, fill: true }, p, .CloseAccount)
+    }, .CloseAccount)
+}
+
+priv fn opening_label(ix: u64) -> str {
+    if ix == 6 { "Market value " } else if ix == 3 { "Opening debt " } else { "Opening balance " }
+}
+
+priv fn draw_mock_account_picks(s: Mock, mut v: ui.View<MockMsg>, p: serumui.Palette) {
+    let names = ["Everyday checking ", "Rainy day ", "Wallet "]
+    for i in 0..3 {
+        let selected = s.account_ix == i
+        serumui.components.button(
+            mut v, "acct-${i}", names[i],
+            serumui.components.ButtonSpec { kind: if selected { .Primary } else { .Secondary }, size: .Sm, fill: true },
+            p, .Account { ix: i }
+        )
+    }
+}
+
+priv fn draw_money_pad(mut v: ui.View<MockMsg>, key: str, label: str, value: str, p: serumui.Palette, amount: bool) {
+    mock_section_label(mut v, "${key}-lab", label, p)
+    let readout_st = v.style(ui.Style {
+        font: ui.Font.sized(28.0, ui.FACE_TABULAR_MONO)
+        color: .Some(p.text)
+        bg: .Some(ui.Color.clear())
+    })
+    v.button_box("${key}-readout", mock_pad(money_pad_display(value)), .Fill, .Fixed { pt: 36.0 }, readout_st, .FocusMoney)
+    bind_money_on_keys(mut v, amount)
+    bind_money_keys(mut v, amount)
+    let pad_st = v.style(ui.Style {
+        bg: .Some(p.sunken)
+        border: .Some(p.border)
+        border_w: p.border_w
+        radius: 10.0
+        pad: ui.Insets.all(8.0)
+    })
+    v.col("${key}-pad", ui.Box { w: .Fill, h: .Hug, gap: 6.0, style: pad_st }) { mut v =>
+        let keys = ["1 ", "2 ", "3 ", "4 ", "5 ", "6 ", "7 ", "8 ", "9 ", ". ", "0 ", "⌫ "]
+        for row in 0..4 {
+            v.row("${key}-pad-${row}", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
+                for col in 0..3 {
+                    let i = row * 3 + col
+                    let msg = pad_msg(amount, i)
+                    let kind: serumui.components.ButtonKind = if i == 11 { .Danger } else { .Secondary }
+                    serumui.components.button(
+                        mut v, "${key}-k${i}", keys[i],
+                        serumui.components.ButtonSpec { kind, size: .Md, fill: true },
+                        p, msg
+                    )
+                }
+            }
+        }
+    }
+}
+
+priv fn pad_msg(amount: bool, ix: u64) -> MockMsg {
+    if ix == 9 {
+        if amount { .AmountDot } else { .OpeningDot }
+    } else if ix == 11 {
+        if amount { .AmountBack } else { .OpeningBack }
+    } else {
+        let digit = if ix == 10 { 0 } else { ix + 1 }
+        if amount { .AmountDigit { digit } } else { .OpeningDigit { digit } }
+    }
+}
+
+priv fn bind_money_on_keys(mut v: ui.View<MockMsg>, amount: bool) {
+    v.on_key(.Char { ch: 48 }, ui.Mods {}, pad_digit_msg(amount, 0))
+    v.on_key(.Char { ch: 49 }, ui.Mods {}, pad_digit_msg(amount, 1))
+    v.on_key(.Char { ch: 50 }, ui.Mods {}, pad_digit_msg(amount, 2))
+    v.on_key(.Char { ch: 51 }, ui.Mods {}, pad_digit_msg(amount, 3))
+    v.on_key(.Char { ch: 52 }, ui.Mods {}, pad_digit_msg(amount, 4))
+    v.on_key(.Char { ch: 53 }, ui.Mods {}, pad_digit_msg(amount, 5))
+    v.on_key(.Char { ch: 54 }, ui.Mods {}, pad_digit_msg(amount, 6))
+    v.on_key(.Char { ch: 55 }, ui.Mods {}, pad_digit_msg(amount, 7))
+    v.on_key(.Char { ch: 56 }, ui.Mods {}, pad_digit_msg(amount, 8))
+    v.on_key(.Char { ch: 57 }, ui.Mods {}, pad_digit_msg(amount, 9))
+    v.on_key(.Char { ch: 46 }, ui.Mods {}, if amount { .AmountDot } else { .OpeningDot })
+    v.on_key(.Backspace, ui.Mods {}, if amount { .AmountBack } else { .OpeningBack })
+}
+
+priv fn bind_money_keys(mut v: ui.View<MockMsg>, amount: bool) {
+    v.key(.Char { ch: 48 }, ui.Mods {}, pad_digit_msg(amount, 0))
+    v.key(.Char { ch: 49 }, ui.Mods {}, pad_digit_msg(amount, 1))
+    v.key(.Char { ch: 50 }, ui.Mods {}, pad_digit_msg(amount, 2))
+    v.key(.Char { ch: 51 }, ui.Mods {}, pad_digit_msg(amount, 3))
+    v.key(.Char { ch: 52 }, ui.Mods {}, pad_digit_msg(amount, 4))
+    v.key(.Char { ch: 53 }, ui.Mods {}, pad_digit_msg(amount, 5))
+    v.key(.Char { ch: 54 }, ui.Mods {}, pad_digit_msg(amount, 6))
+    v.key(.Char { ch: 55 }, ui.Mods {}, pad_digit_msg(amount, 7))
+    v.key(.Char { ch: 56 }, ui.Mods {}, pad_digit_msg(amount, 8))
+    v.key(.Char { ch: 57 }, ui.Mods {}, pad_digit_msg(amount, 9))
+    v.key(.Char { ch: 46 }, ui.Mods {}, if amount { .AmountDot } else { .OpeningDot })
+    v.key(.Backspace, ui.Mods {}, if amount { .AmountBack } else { .OpeningBack })
+}
+
+priv fn pad_digit_msg(amount: bool, digit: u64) -> MockMsg {
+    if amount { .AmountDigit { digit } } else { .OpeningDigit { digit } }
+}
+
+priv fn mock_labeled_field(mut v: ui.View<MockMsg>, key: str, label: str, value: str, p: serumui.Palette, send: |move str| -> MockMsg) {
+    let lab = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_MEDIUM), color: .Some(p.muted) })
+    v.text("${key}-label", label, lab)
+    v.field(key, label, value, ui.FieldSpec {}, send)
+}
+
+priv fn mock_section_label(mut v: ui.View<MockMsg>, key: str, label: str, p: serumui.Palette) {
+    let st = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_MEDIUM), color: .Some(p.muted) })
+    v.text(key, label, st)
+}
+
+pub fn mock_apply(mut s: Mock, move msg: MockMsg) {
+    match move msg {
+        .Which { ix } => {
+            s.which = ix
+            s.tab = 0
+            s.entry_open = false
+            s.account_open = false
+        }
+        .Tab { ix } => s.tab = ix
+        .Kind { ix } => s.kind_ix = ix
+        .Account { ix } => s.account_ix = ix
+        .AccountKind { ix } => s.account_kind_ix = ix
+        .Amount { value } => s.amount = money_pad_typed(value)
+        .AmountDigit { digit } => s.amount = money_pad_digit(s.amount, digit)
+        .AmountDot => s.amount = money_pad_dot(s.amount)
+        .AmountBack => s.amount = money_pad_back(s.amount)
+        .Payee { value } => s.payee = value
+        .Category { value } => s.category = value
+        .Note { value } => s.note = value
+        .NewAccountName { value } => s.new_account_name = value
+        .Opening { value } => s.opening = money_pad_typed(value)
+        .OpeningDigit { digit } => s.opening = money_pad_digit(s.opening, digit)
+        .OpeningDot => s.opening = money_pad_dot(s.opening)
+        .OpeningBack => s.opening = money_pad_back(s.opening)
+        .PickDay { day } => {
+            if day >= 1 && day <= 31 { s.day = day }
+        }
+        .PickRow { ix } => s.selected_row = ix
+        .OpenEntry => {
+            s.entry_open = true
+            s.account_open = false
+        }
+        .CloseEntry => s.entry_open = false
+        .OpenAccount => {
+            s.account_open = true
+            s.entry_open = false
+        }
+        .CloseAccount => s.account_open = false
+        .ToggleSidebar => s.sidebar_open = !s.sidebar_open
+        .FocusMoney => {}
+    }
+}
+
+pub fn mock_pad_msg(msg: MockMsg) -> bool {
+    match msg {
+        .AmountDigit { .. } | .AmountDot | .AmountBack | .OpeningDigit { .. } | .OpeningDot | .OpeningBack => true
+        _ => false
+    }
+}
+
+pub fn mock_money_focus(s: Mock) -> Option<ui.Id> {
+    if s.entry_open {
+        return .Some(
+            ui.key("shell").child("entry-sheet").child("slide_up").child("dock").child("panel").child("body").child("amount-readout")
+        )
+    }
+    if s.account_open {
+        return .Some(
+            ui.key("shell").child("acct-sheet").child("slide_up").child("dock").child("panel").child("body").child("opening-readout")
+        )
+    }
+    .None
+}

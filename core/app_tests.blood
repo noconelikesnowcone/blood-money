@@ -99,4 +99,26 @@ test "adding an investment account stores market value" {
     apply(mut s, .UpdateMarket)
     assert account_balance(s.ledger, s.ledger.accounts[0].id) == 275050
     assert net_worth(s.ledger) == 275050
+    assert !s.market_dialog
+}
+
+test "amount pad clicks edit the live money draft" {
+    let s = boot_sample("2026-12-29")
+    apply(mut s, .OpenEntryDialog)
+    apply(mut s, .AmountDigit { digit: 1 })
+    apply(mut s, .AmountDigit { digit: 2 })
+    apply(mut s, .AmountDot)
+    apply(mut s, .AmountDigit { digit: 5 })
+    apply(mut s, .AmountBack)
+    apply(mut s, .AmountDigit { digit: 9 })
+    assert s.amount == "12.9"
+}
+
+test "picking a calendar day updates the live entry date" {
+    let s = boot_sample("2026-12-29")
+    apply(mut s, .OpenEntryDialog)
+    apply(mut s, .PickDay { day: 14 })
+    assert s.date == "2026-12-14"
+    apply(mut s, .PrevMonth)
+    assert s.cal == "2026-11-01"
 }

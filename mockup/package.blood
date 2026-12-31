@@ -1,0 +1,12 @@
+Package {
+    name: "blood_money_mockup"
+    version: "0.1.0"
+    caps: []
+    deps: [
+        Dep { name: "blood_money_core" }
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "ui.web", source: .Blood }
+        Dep { name: "ui.tokens", source: .Blood }
+    ]
+    ffi: Ffi { symbols: ["open_surface", "close_surface", "step_surface", "edit_surface", "read_surface_*"] }
+}

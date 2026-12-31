@@ -55,6 +55,26 @@ test "digital cash can receive a transfer from checking" {
     assert kind_label(.Cash) == "Petty cash"
 }
 
+test "a transfer to credit is a payment that reduces the debt" {
+    let ledger = empty_ledger()
+    let checking = add_account(mut ledger, "Everyday checking", .Checking, 80000)?
+    let card = add_account(mut ledger, "Visa", .Credit, 50000)?
+    assert account_balance(ledger, card) == 50000
+    assert net_worth(ledger) == 30000
+    let _ = add_entry(mut ledger, .Spend, card, 0, 2500, "Dining", "Cafe", "", "2026-12-10")?
+    assert account_balance(ledger, card) == 52500
+    assert net_worth(ledger) == 27500
+    let pay = add_entry(mut ledger, .Transfer, checking, card, 20000, "", "Transfer", "Card payment", "2026-12-20")?
+    assert account_balance(ledger, checking) == 60000
+    assert account_balance(ledger, card) == 32500
+    assert net_worth(ledger) == 27500
+    assert void_entry(mut ledger, pay)
+    assert account_balance(ledger, checking) == 80000
+    assert account_balance(ledger, card) == 52500
+    let _ = add_entry(mut ledger, .Income, card, 0, 1500, "Refund", "Cafe", "", "2026-12-21")?
+    assert account_balance(ledger, card) == 51000
+}
+
 test "investment market value updates net worth" {
     let ledger = empty_ledger()
     let checking = add_account(mut ledger, "Checking", .Checking, 10000)?

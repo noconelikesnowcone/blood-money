@@ -56,8 +56,8 @@ Lock {
       url: "https://github.com/rishabhx29/serumui.git"
       version: "0.1.0"
       ref: "refs/heads/main"
-      commit: "003c45efd17d7cec9e318234b6bc7debc5ee0d39"
-      hash: "blake3:6da1b808555fa767282c2bfa18b8c3028230c4d2adb7dc50dc2995246467ee2b"
+      commit: "3143dd3ee984bb0c316d9e1e0129b514338bf96f"
+      hash: "blake3:f269ad96bb3286c0d7fe32a1c29ff05b24d35a42a0b755544190167d57a88b99"
       deps: ["motion", "ui", "ui.authority", "ui.tokens"]
     }
     LockedDep {

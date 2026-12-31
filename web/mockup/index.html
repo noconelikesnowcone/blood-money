@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Blood Money mockups</title>
+<style>
+  * { box-sizing: border-box }
+  :root { color-scheme: dark; font: 15px/1.52 system-ui, sans-serif; color: #dee2e7; background: #080b0f }
+  body { min-height: 100svh; margin: 0; padding: 28px 18px 40px; display: grid; justify-items: center }
+  main { width: min(100%, 1080px); min-width: 0 }
+  h1 { font-size: 28px; letter-spacing: -.8px; font-weight: 620; margin: 10px 0 6px }
+  header, footer, aside { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; flex-wrap: wrap; color: #a2a2aa; font-size: 12px }
+  #status { color: #e8e8ec; font-weight: 550 }
+  p { margin: 0 0 12px; color: #b6b6be; font-size: 14px }
+  #surface { position: relative; margin: 18px 0 13px; overflow: hidden; border-radius: 13px; outline: 1px solid #ffffff12;
+    background: #080b0f; box-shadow: 0 6px 24px #0003; user-select: none; touch-action: pan-y;
+    height: min(92svh, 1180px); min-height: 860px }
+  @media (max-width: 640px) {
+    #surface { height: 1100px; min-height: 1100px }
+  }
+  canvas, #access, #access-overlay, :is(#access, #access-overlay) button { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none }
+  :is(#access, #access-overlay) input { position: absolute; top: 0; left: 0; pointer-events: auto; user-select: text; touch-action: auto;
+    background: transparent; border: 0; padding: 0 10px; font: 13px system-ui; color: #efeff1; caret-color: #b9d5ff;
+    border-radius: 6px; min-width: 0; box-sizing: border-box; outline: none }
+  :is(#access, #access-overlay):not(.blood-focus) input:focus-visible { outline: 1.5px solid #dee2e7; outline-offset: 2px }
+  :is(#access, #access-overlay) button { background: none; padding: 0; border: none; border-radius: 6px; color: white }
+  :is(#access, #access-overlay) button:focus-visible { outline: 1.5px solid #dee2e7; outline-offset: -5px; border-radius: 12px }
+  #error { color: #ffb6b5; overflow-wrap: anywhere }
+  @media (max-width: 640px) { body { padding: 18px 10px 28px } h1 { font-size: 24px } }
+</style>
+<main>
+  <header><strong id="status" role="status">Opening mockups…</strong><span id="counter"></span></header>
+  <h1>Blood Money mockups</h1>
+  <p>Two SerumUI layouts. Studio uses a side rail, KPI cards, and a ledger table. Desk uses the spotlight navbar, bento overview, and a floating dock. Dates use a month grid. Money values use a 10-digit pad.</p>
+  <div id="surface" data-height="auto" role="group" aria-label="Blood Money mockups">
+    <canvas id="back" aria-hidden="true"></canvas>
+    <canvas id="labels" aria-hidden="true"></canvas>
+    <div id="access"></div>
+  </div>
+  <p id="error" role="alert" hidden></p>
+  <footer><span id="stats"></span><span id="renderer"></span></footer>
+  <aside>These screens are mockups. The live tracker is unchanged.</aside>
+</main>
+<script type="module" src="host.js"></script>
+</html>

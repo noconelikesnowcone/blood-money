@@ -76,6 +76,10 @@ pub fn is_investment(kind: AccountKind) -> bool {
     kind is .Investment
 }
 
+pub fn is_credit(kind: AccountKind) -> bool {
+    kind is .Credit
+}
+
 pub fn entry_label(kind: EntryKind) -> str {
     match kind {
         .Spend => "Spend"
@@ -173,19 +177,35 @@ pub fn account_id_at(ledger: Ledger, ix: u64) -> i64 {
     if ix < ledger.accounts.len() { ledger.accounts[ix].id } else { 0 }
 }
 
+pub fn account_kind(ledger: Ledger, id: i64) -> AccountKind {
+    for a in ledger.accounts {
+        if a.id == id { return a.kind }
+    }
+    .Checking
+}
+
 pub fn account_balance(ledger: Ledger, id: i64) -> i64 {
     let n = 0
     for a in ledger.accounts {
         if a.id == id { n = a.opening_cents }
     }
+    let credit = is_credit(account_kind(ledger, id))
     for e in ledger.entries {
         if e.voided { continue }
         match e.kind {
-            .Spend => if e.account_id == id { n -= e.amount_cents }
-            .Income => if e.account_id == id { n += e.amount_cents }
+            .Spend => if e.account_id == id {
+                n = if credit { n + e.amount_cents } else { n - e.amount_cents }
+            }
+            .Income => if e.account_id == id {
+                n = if credit { n - e.amount_cents } else { n + e.amount_cents }
+            }
             .Transfer => {
-                if e.account_id == id { n -= e.amount_cents }
-                if e.to_account_id == id { n += e.amount_cents }
+                if e.account_id == id {
+                    n = if credit { n + e.amount_cents } else { n - e.amount_cents }
+                }
+                if e.to_account_id == id {
+                    n = if credit { n - e.amount_cents } else { n + e.amount_cents }
+                }
             }
         }
     }
@@ -194,7 +214,10 @@ pub fn account_balance(ledger: Ledger, id: i64) -> i64 {
 
 pub fn net_worth(ledger: Ledger) -> i64 {
     let n = 0
-    for a in ledger.accounts { n += account_balance(ledger, a.id) }
+    for a in ledger.accounts {
+        let bal = account_balance(ledger, a.id)
+        n = if is_credit(a.kind) { n - bal } else { n + bal }
+    }
     n
 }
 

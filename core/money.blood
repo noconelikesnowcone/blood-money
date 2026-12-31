@@ -79,3 +79,96 @@ pub fn amount_error_text(err: AmountError) -> str {
         .NotPositive => "Amount must be greater than zero."
     }
 }
+
+/// Counts digit characters in a money draft. The pad keeps at most 10 digits.
+pub fn money_digit_count(raw: str) -> u64 {
+    let n: u64 = 0
+    for i in 0..raw.len() {
+        if std.text.is_ascii_digit(raw.byte(i)) {
+            n += 1
+        }
+    }
+    n
+}
+
+priv fn money_frac_digits(raw: str) -> u64 {
+    let seen_dot = false
+    let n: u64 = 0
+    for i in 0..raw.len() {
+        let b = raw.byte(i)
+        if b == 0x2eu8 {
+            seen_dot = true
+        } else if seen_dot && std.text.is_ascii_digit(b) {
+            n += 1
+        }
+    }
+    n
+}
+
+priv fn money_has_dot(raw: str) -> bool {
+    for i in 0..raw.len() {
+        if raw.byte(i) == 0x2eu8 { return true }
+    }
+    false
+}
+
+/// Keeps digits, one decimal point, two fractional digits, and at most 10 digits.
+pub fn money_pad_typed(raw: str) -> str {
+    let out = ""
+    let seen_dot = false
+    let frac: u64 = 0
+    for i in 0..raw.len() {
+        let b = raw.byte(i)
+        if std.text.is_ascii_digit(b) {
+            let under_cap = money_digit_count(out) < 10
+            let frac_ok = if seen_dot { frac < 2 } else { true }
+            if under_cap && frac_ok {
+                out.push(raw[i..i + 1])
+                if seen_dot { frac += 1 }
+            }
+        } else if b == 0x2eu8 && !seen_dot {
+            if out.is_empty() { out.push("0") }
+            out.push(".")
+            seen_dot = true
+        }
+    }
+    out
+}
+
+/// Appends one pad digit when the draft still has room.
+pub fn money_pad_digit(raw: str, digit: u64) -> str {
+    if digit > 9 { return raw.clone() }
+    if money_digit_count(raw) >= 10 { return raw.clone() }
+    if money_has_dot(raw) && money_frac_digits(raw) >= 2 { return raw.clone() }
+    let out = raw.clone()
+    std.text.push_u64(mut out, digit)
+    out
+}
+
+/// Adds a decimal point, starting from `0.` when the draft is empty.
+pub fn money_pad_dot(raw: str) -> str {
+    if money_has_dot(raw) { return raw.clone() }
+    let out = if raw.is_empty() { "0" } else { raw.clone() }
+    out.push(".")
+    out
+}
+
+/// Deletes the last character of a money draft.
+pub fn money_pad_back(raw: str) -> str {
+    if raw.is_empty() { return "" }
+    let end = raw.len() - 1
+    if end == 0 { return "" }
+    raw[0..end].clone()
+}
+
+/// Shows a money draft as `$1,234.56`, or `$0.00` when it is empty.
+pub fn money_pad_display(raw: str) -> str {
+    if raw.trim().is_empty() { return "$0.00" }
+    let cents = parse_cents(raw) catch {
+        AmountError.Blank => return "$0.00"
+        AmountError.Malformed => return raw.clone()
+        AmountError.Overflow => return raw.clone()
+        AmountError.NotPositive => return raw.clone()
+    }
+    format_cents(cents)
+}

@@ -1,0 +1,42 @@
+namespace blood_money
+
+test "studio mockup starts on overview with day 29" {
+    let s = mock_boot()
+    assert s.which == 0
+    assert s.tab == 0
+    assert s.day == 29
+    assert !s.entry_open
+}
+
+test "picking a calendar day updates the mockup date" {
+    let s = mock_boot()
+    mock_apply(mut s, .OpenEntry)
+    mock_apply(mut s, .PickDay { day: 14 })
+    assert s.entry_open
+    assert s.day == 14
+}
+
+test "switching mockups closes open sheets" {
+    let s = mock_boot()
+    mock_apply(mut s, .OpenEntry)
+    mock_apply(mut s, .Which { ix: 1 })
+    assert s.which == 1
+    assert !s.entry_open
+    assert s.tab == 0
+}
+
+test "amount pad clicks edit the money draft" {
+    let s = mock_boot()
+    mock_apply(mut s, .OpenEntry)
+    mock_apply(mut s, .AmountBack)
+    mock_apply(mut s, .AmountDigit { digit: 9 })
+    assert s.amount == "64.79"
+}
+
+test "opening pad ignores an extra digit past two cents places" {
+    let s = mock_boot()
+    mock_apply(mut s, .OpenAccount)
+    mock_apply(mut s, .Opening { value: "2500.00" })
+    mock_apply(mut s, .OpeningDigit { digit: 1 })
+    assert s.opening == "2500.00"
+}

@@ -20,3 +20,16 @@ test "formats grouped dollars" {
     assert format_cents(123456) == "$1,234.56"
     assert format_cents(-1200) == "-$12.00"
 }
+
+test "money pad keeps ten digits and two cents places" {
+    assert money_pad_typed("64.75") == "64.75"
+    assert money_pad_typed("12.345") == "12.34"
+    assert money_pad_typed("12345678901") == "1234567890"
+    assert money_pad_typed("ab12.3x") == "12.3"
+    assert money_pad_digit("64.7", 5) == "64.75"
+    assert money_pad_digit("64.75", 1) == "64.75"
+    assert money_pad_dot("") == "0."
+    assert money_pad_back("64.75") == "64.7"
+    assert money_pad_display("") == "$0.00"
+    assert money_pad_display("64.75") == "$64.75"
+}
