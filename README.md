@@ -30,6 +30,13 @@ blood build
 ./blood_money
 ```
 
+On a Mac, build a Finder-launchable app bundle:
+
+```sh
+./build-app.sh
+open "Blood Money.app"
+```
+
 The ledger file defaults to `~/.local/share/blood-money/ledger.sqlite`. Override it with `BLOOD_MONEY_DB`.
 
 Linux desktop builds also need Clang, Vulkan, FreeType, HarfBuzz, Fontconfig, xkbcommon, and Wayland or XCB, plus wgpu-native.

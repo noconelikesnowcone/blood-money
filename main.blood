@@ -27,9 +27,23 @@ fn load_or_setup(today: str) -> blood_money.Model needs { sql.Db } fails { sql.E
     blood_money.boot(today, move ledger, started == 2)
 }
 
+fn ensure_ledger_dir(path: str) needs { std.sys.Fs, std.sys.Stdio } {
+    let parent = std.path.parent(path) catch {
+        std.NotFound {} => return
+    }
+    if parent.is_empty() || parent == "/" { return }
+    std.sys.Fs.make_dir_all(parent) catch {
+        err => {
+            std.sys.Stdio.eprintln("Blood Money could not create the ledger folder.")
+            std.sys.Stdio.eprintln(std.text.show(err))
+        }
+    }
+}
+
 pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Random } {
     provide { ui.WindowHost } {
         let path = default_ledger_path()
+        ensure_ledger_dir(path)
         let today = today_iso()
         provide { sql.sqlite.Open(path, .{ trusted: true }) } {
             let model = load_or_setup(today) catch {
