@@ -1,5 +1,5 @@
 /// SQLite persistence for the native ledger.
-namespace native
+namespace blood_money
 
 @derive(sql.Row)
 priv struct AccountRow {

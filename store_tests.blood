@@ -1,4 +1,4 @@
-namespace native
+namespace blood_money
 
 test "round-trips a seeded ledger through SQLite memory" {
     provide { std.sys.Clock.Fixed, std.sys.Random.Fixed, sql.sqlite.Memory } {

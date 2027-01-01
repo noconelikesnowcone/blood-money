@@ -26,7 +26,8 @@ Install [Blood 0.0.27](https://github.com/anomalyco/blood) and a C toolchain, th
 
 ```sh
 blood test
-blood run native.main
+blood build
+./blood_money
 ```
 
 The ledger file defaults to `~/.local/share/blood-money/ledger.sqlite`. Override it with `BLOOD_MONEY_DB`.

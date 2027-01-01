@@ -1,7 +1,7 @@
 /// Native Blood Money window. The ledger lives in SQLite under the user data directory.
-namespace native
+namespace blood_money
 
-fn draw(s: blood_money.Model, mut v: ui.View<blood_money.Msg>) {
+fn draw_window(s: blood_money.Model, mut v: ui.View<blood_money.Msg>) {
     blood_money.draw(s, mut v)
 }
 
@@ -39,7 +39,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Cloc
                     return 1
                 }
             }
-            ui.app.run("Blood Money", 920.0, 860.0, move model, draw, { mut s, move msg, mut cmds =>
+            ui.app.run("Blood Money", 920.0, 860.0, move model, draw_window, { mut s, move msg, mut cmds =>
                 let open_sheet = blood_money.opens_money_sheet(msg)
                 let take_focus = blood_money.live_pad_msg(msg)
                 blood_money.apply(mut s, move msg)
