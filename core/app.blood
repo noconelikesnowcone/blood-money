@@ -90,6 +90,7 @@ pub struct Model {
     pub edit_id: i64 = 0
     pub status_ix: u64 = 0
     pub date_picker_open: bool = false
+    pub locale: str = "en-US"
 }
 
 priv fn open_notes(move text: str) -> (Option<ui.SharedDocument>, Option<ui.authority.Owner>) {
@@ -239,14 +240,63 @@ priv fn strip_end_for(selected: str, today: str) -> str {
     if date_after(later, today, today) { today.clone() } else { later }
 }
 
-priv fn pretty_date(raw: str, fallback: str) -> str {
+priv fn locale_area(locale: str) -> str {
+    let key = locale.clone()
+    let cut = key.find(".") catch {
+        std.NotFound {} => key.len()
+    }
+    let base = if cut < key.len() { key[0..cut].clone() } else { key }
+    let sep = base.find("_") catch {
+        std.NotFound {} => {
+            base.find("-") catch {
+                std.NotFound {} => base.len()
+            }
+        }
+    }
+    if sep + 1 >= base.len() { return "" }
+    let area = base[sep + 1..base.len()].clone()
+    std.text.ascii_lower_str(area)
+}
+
+priv fn ymd_locale(area: str) -> bool {
+    area == "jp" || area == "cn" || area == "kr" || area == "tw" || area == "hu" || area == "lt" || area == "mn"
+}
+
+priv fn mdy_locale(area: str) -> bool {
+    area.is_empty() || area == "us" || area == "ph" || area == "fm" || area == "pw" || area == "bz"
+}
+
+priv fn localized_date(raw: str, fallback: str, locale: str) -> str {
     let d = parse_iso(raw, fallback)
-    let out = std.time.month_long(d.month)
-    out.push(" ")
-    std.text.push_u64(mut out, d.day.to_u64())
-    out.push(", ")
-    std.text.push_i64(mut out, d.year.to_i64())
+    let area = locale_area(locale)
+    let month = std.time.month_long(d.month)
+    let out = ""
+    if ymd_locale(area) {
+        std.text.push_i64(mut out, d.year.to_i64())
+        out.push(" ")
+        out.push(month)
+        out.push(" ")
+        std.text.push_u64(mut out, d.day.to_u64())
+    } else if mdy_locale(area) {
+        out.push(month)
+        out.push(" ")
+        std.text.push_u64(mut out, d.day.to_u64())
+        out.push(", ")
+        std.text.push_i64(mut out, d.year.to_i64())
+    } else {
+        std.text.push_u64(mut out, d.day.to_u64())
+        out.push(" ")
+        out.push(month)
+        out.push(" ")
+        std.text.push_i64(mut out, d.year.to_i64())
+    }
     out
+}
+
+pub fn entry_date_label(date: str, today: str, locale: str) -> str {
+    if date == today { return "today" }
+    if date == iso_add_days(today, -1, today) { return "yesterday" }
+    localized_date(date, today, locale)
 }
 
 priv fn month_title(cal: str, fallback: str) -> str {
@@ -751,7 +801,7 @@ priv fn draw_market_dialog(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
 priv fn draw_live_date_picker(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
     section_label(mut v, "date", "Date ", p)
     serumui.components.button(
-        mut v, "date-chosen", pad(pretty_date(s.date, s.today)),
+        mut v, "date-chosen", pad(entry_date_label(s.date, s.today, s.locale)),
         serumui.components.ButtonSpec { kind: .Secondary, size: .Md, fill: true },
         p, .OpenDatePicker
     )

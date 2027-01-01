@@ -10,6 +10,13 @@ fn persist(s: blood_money.Model) needs { sql.Db } fails { sql.Error } {
     save_started(blood_money.started_code(s))?
 }
 
+fn host_locale() -> str needs { std.sys.Env } {
+    if std.sys.Env.var_non_empty("LC_ALL") is .Some(value) { return value }
+    if std.sys.Env.var_non_empty("LC_TIME") is .Some(value) { return value }
+    if std.sys.Env.var_non_empty("LANG") is .Some(value) { return value }
+    "en-US"
+}
+
 fn load_or_setup(today: str) -> blood_money.Model needs { sql.Db } fails { sql.Error } {
     let started = load_started()?
     let ledger = load_ledger()?
@@ -53,6 +60,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Cloc
                     return 1
                 }
             }
+            model.locale = host_locale()
             ui.app.run("Blood Money", 920.0, 860.0, move model, draw_window, { mut s, move msg, mut cmds =>
                 let open_sheet = blood_money.opens_money_sheet(msg)
                 let take_focus = blood_money.live_pad_msg(msg)

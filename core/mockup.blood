@@ -76,6 +76,8 @@ priv fn iso_day(day: u64) -> str {
 }
 
 priv fn pretty_day(day: u64) -> str {
+    if day == 29 { return "today" }
+    if day == 28 { return "yesterday" }
     let out = "December "
     std.text.push_u64(mut out, day)
     out.push(", 2026")

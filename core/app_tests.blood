@@ -172,6 +172,15 @@ test "new entry date defaults to today" {
     assert s.date == "2026-12-29"
     assert s.cal == "2026-12-29"
     assert !s.date_picker_open
+    assert entry_date_label(s.date, s.today, s.locale) == "today"
+}
+
+test "entry date labels use today yesterday and a localized date" {
+    assert entry_date_label("2026-12-29", "2026-12-29", "en-US") == "today"
+    assert entry_date_label("2026-12-28", "2026-12-29", "en-US") == "yesterday"
+    assert entry_date_label("2026-12-14", "2026-12-29", "en_US.UTF-8") == "December 14, 2026"
+    assert entry_date_label("2026-12-14", "2026-12-29", "en-GB") == "14 December 2026"
+    assert entry_date_label("2026-12-14", "2026-12-29", "ja-JP") == "2026 December 14"
 }
 
 test "clicking the date opens the picker and picking a day closes it" {
