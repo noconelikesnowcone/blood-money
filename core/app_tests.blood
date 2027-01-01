@@ -114,6 +114,83 @@ test "amount pad clicks edit the live money draft" {
     assert s.amount == "12.9"
 }
 
+test "amount pad opens from the readout and hides after Done or another field" {
+    let s = boot_sample("2026-12-29")
+    apply(mut s, .OpenEntryDialog)
+    assert !s.amount_open
+    apply(mut s, .OpenAmountPad)
+    assert s.amount_open
+    apply(mut s, .AmountDigit { digit: 4 })
+    apply(mut s, .AmountDone)
+    assert !s.amount_open
+    assert s.amount == "4"
+    apply(mut s, .OpenAmountPad)
+    assert s.amount_open
+    apply(mut s, .Payee { value: "Corner Market" })
+    assert !s.amount_open
+    apply(mut s, .OpenAmountPad)
+    apply(mut s, .AmountClear)
+    assert s.amount == ""
+    apply(mut s, .OpenDatePicker)
+    assert s.date_picker_open
+    assert !s.amount_open
+    apply(mut s, .OpenAmountPad)
+    assert s.amount_open
+    assert !s.date_picker_open
+}
+
+test "edit amount replaces the prefilled value on the first input" {
+    let s = boot_sample("2026-12-29")
+    apply(mut s, .EditEntry { id: 3 })
+    assert s.amount == "64.75"
+    assert s.amount_replace
+    apply(mut s, .OpenAmountPad)
+    apply(mut s, .AmountDigit { digit: 7 })
+    assert s.amount == "7"
+    assert !s.amount_replace
+    apply(mut s, .AmountDigit { digit: 0 })
+    assert s.amount == "70"
+}
+
+test "account dropdowns keep transfer accounts distinct" {
+    let s = boot_sample("2026-12-29")
+    apply(mut s, .OpenEntryDialog)
+    apply(mut s, .Kind { ix: 2 })
+    assert s.account_ix == 0
+    assert s.to_ix == 1
+    apply(mut s, .ToggleFrom)
+    assert s.from_open
+    apply(mut s, .Account { ix: 1 })
+    assert s.account_ix == 1
+    assert s.to_ix != 1
+    assert !s.from_open
+    apply(mut s, .ToAccount { ix: 1 })
+    assert s.to_ix == 1
+    assert s.account_ix != 1
+    apply(mut s, .Kind { ix: 0 })
+    apply(mut s, .Account { ix: 1 })
+    apply(mut s, .Kind { ix: 2 })
+    assert s.account_ix == 1
+    assert s.to_ix != 1
+}
+
+test "edit still prefills the saved accounts" {
+    let s = boot_sample("2026-12-29")
+    apply(mut s, .EditEntry { id: 5 })
+    assert s.kind_ix == 2
+    assert s.account_ix == 0
+    assert s.to_ix == 1
+}
+
+test "sidebar toggle still flips the studio rail" {
+    let s = boot_sample("2026-12-29")
+    assert s.sidebar_open
+    apply(mut s, .ToggleSidebar)
+    assert !s.sidebar_open
+    apply(mut s, .ToggleSidebar)
+    assert s.sidebar_open
+}
+
 test "editing an entry opens the sheet with the selected values" {
     let s = boot_sample("2026-12-29")
     apply(mut s, .Tab { ix: 1 })

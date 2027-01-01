@@ -49,6 +49,11 @@ pub enum Msg {
     PrevDays
     NextDays
     OpenDatePicker
+    OpenAmountPad
+    AmountDone
+    AmountClear
+    ToggleFrom
+    ToggleTo
     ToggleSidebar
     PickRow { ix: u64 }
     FocusMoney
@@ -90,6 +95,10 @@ pub struct Model {
     pub edit_id: i64 = 0
     pub status_ix: u64 = 0
     pub date_picker_open: bool = false
+    pub amount_open: bool = false
+    pub amount_replace: bool = false
+    pub from_open: bool = false
+    pub to_open: bool = false
     pub locale: str = "en-US"
 }
 
@@ -373,8 +382,14 @@ priv fn draw_live_studio_rail(s: Model, mut v: ui.View<Msg>, p: serumui.Palette,
         pad: ui.Insets.all(10.0)
     })
     v.col("rail", ui.Box { w: .Fixed { pt: side_w }, h: .Fill, gap: 6.0, style: rail_st }) { mut v =>
-        let brand_st = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD), color: .Some(p.text) })
-        v.text("rail-brand", if s.sidebar_open { "Blood Money " } else { "BM " }, brand_st)
+        v.row("rail-head", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+            if s.sidebar_open {
+                let brand_st = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD), color: .Some(p.text) })
+                v.text("rail-brand", "Blood Money ", brand_st)
+                v.space()
+            }
+            draw_sidebar_toggle(s, mut v, p)
+        }
         let labels = ["Overview ", "Ledger ", "Accounts ", "Notes "]
         for i in 0..4 {
             let selected = s.tab == i
@@ -384,12 +399,32 @@ priv fn draw_live_studio_rail(s: Model, mut v: ui.View<Msg>, p: serumui.Palette,
                 p, .Tab { ix: i }
             )
         }
-        v.space()
-        serumui.components.button(
-            mut v, "rail-toggle", if s.sidebar_open { "Collapse " } else { "Open " },
-            serumui.components.ButtonSpec { kind: .Ghost, size: .Sm, fill: true },
-            p, .ToggleSidebar
-        )
+    }
+}
+
+priv fn draw_sidebar_toggle(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
+    let label = if s.sidebar_open { "Collapse sidebar " } else { "Expand sidebar " }
+    let hit = v.style(ui.Style {
+        bg: .Some(ui.Color.clear())
+        hover_bg: .Some(p.text.with_alpha(0.07))
+        pressed_bg: .Some(p.text.with_alpha(0.14))
+        radius: 6.0
+    })
+    v.stack("rail-toggle", ui.Box { w: .Fixed { pt: 26.0 }, h: .Fixed { pt: 26.0 } }) { mut v =>
+        v.button_box("action", label, .Fill, .Fill, hit, .ToggleSidebar)
+        v.col("glyph", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(6.0), align: .Center, justify: .Center }) { mut v =>
+            v.decorative()
+            let frame = v.style(ui.Style {
+                border: .Some(p.muted)
+                border_w: 1.0
+                radius: 2.0
+            })
+            v.row("panel", ui.Box { w: .Fixed { pt: 14.0 }, h: .Fixed { pt: 12.0 }, style: frame }) { mut v =>
+                let pane = v.style(ui.Style { bg: .Some(p.muted) })
+                v.rect("left", ui.Box { w: .Fixed { pt: 4.0 }, h: .Fill, style: pane })
+                v.spacer("right", .Fill, .Fill)
+            }
+        }
     }
 }
 
@@ -762,19 +797,19 @@ priv fn draw_entry_dialog(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
         } else {
             serumui.components.tabs(mut v, "kind", ["Spend ", "Income ", "Transfer "], s.kind_ix, 280.0, p, { i => Msg.Kind { ix: i } })
             serumui.components.tabs(mut v, "status", ["Posted ", "Pending "], s.status_ix, 200.0, p, { i => Msg.Status { ix: i } })
-            draw_pad(mut v, "amount", "Amount ", s.amount, p, .Amount)
+            draw_amount_field(s, mut v, p)
             labeled_field(mut v, "payee", "Payee ", s.payee, p, { move value => Msg.Payee { value } })
             if !(entry_from_ix(s.kind_ix) is .Transfer) {
                 labeled_field(mut v, "category", "Category ", s.category, p, { move value => Msg.Category { value } })
             }
-            draw_live_date_picker(s, mut v, p)
-            labeled_field(mut v, "note", "Note ", s.note, p, { move value => Msg.Note { value } })
             section_label(mut v, "from", if entry_from_ix(s.kind_ix) is .Transfer { "From " } else { "Account " }, p)
-            draw_account_picks(s, mut v, p, false)
+            draw_account_dropdown(s, mut v, p, false)
             if entry_from_ix(s.kind_ix) is .Transfer {
                 section_label(mut v, "to", "To ", p)
-                draw_account_picks(s, mut v, p, true)
+                draw_account_dropdown(s, mut v, p, true)
             }
+            draw_live_date_picker(s, mut v, p)
+            labeled_field(mut v, "note", "Note ", s.note, p, { move value => Msg.Note { value } })
             v.row("entry-actions", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
                 serumui.components.button(mut v, "save-entry", save_label, serumui.components.ButtonSpec { kind: .Primary, size: .Md, fill: true }, p, .SaveEntry)
                 serumui.components.button(mut v, "cancel-entry", "Cancel ", serumui.components.ButtonSpec { kind: .Ghost, size: .Md, fill: true }, p, .CloseEntryDialog)
@@ -796,6 +831,52 @@ priv fn draw_market_dialog(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
         serumui.components.button(mut v, "save-mkt", "Update value ", serumui.components.ButtonSpec { kind: .Primary, size: .Md, fill: true }, p, .UpdateMarket)
         serumui.components.button(mut v, "cancel-mkt", "Cancel ", serumui.components.ButtonSpec { kind: .Ghost, size: .Md, fill: true }, p, .CloseMarket)
     }, .CloseMarket)
+}
+
+priv fn draw_amount_field(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
+    section_label(mut v, "amount-lab", "Amount ", p)
+    let readout_st = v.style(ui.Style {
+        font: ui.Font.sized(28.0, ui.FACE_TABULAR_MONO)
+        color: .Some(p.text)
+        bg: .Some(ui.Color.clear())
+    })
+    v.button_box("amount-readout", pad(money_pad_display(s.amount)), .Fill, .Fixed { pt: 36.0 }, readout_st, .OpenAmountPad)
+    if s.amount_open {
+        bind_pad_on_keys(mut v, .Amount)
+        bind_pad_keys(mut v, .Amount)
+        draw_amount_pad(mut v, p)
+    }
+}
+
+priv fn draw_amount_pad(mut v: ui.View<Msg>, p: serumui.Palette) {
+    let pad_st = v.style(ui.Style {
+        bg: .Some(p.sunken)
+        border: .Some(p.border)
+        border_w: p.border_w
+        radius: 10.0
+        pad: ui.Insets.all(8.0)
+    })
+    v.col("amount-pad", ui.Box { w: .Fill, h: .Hug, gap: 6.0, style: pad_st }) { mut v =>
+        let keys = ["1 ", "2 ", "3 ", "4 ", "5 ", "6 ", "7 ", "8 ", "9 ", ". ", "0 ", "⌫ "]
+        for row in 0..4 {
+            v.row("amount-pad-${row}", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
+                for col in 0..3 {
+                    let i = row * 3 + col
+                    let msg = pad_key_msg(.Amount, i)
+                    let btn: serumui.components.ButtonKind = if i == 11 { .Danger } else { .Secondary }
+                    serumui.components.button(
+                        mut v, "amount-k${i}", keys[i],
+                        serumui.components.ButtonSpec { kind: btn, size: .Md, fill: true },
+                        p, msg
+                    )
+                }
+            }
+        }
+        v.row("amount-pad-extra", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
+            serumui.components.button(mut v, "amount-clear", "Clear ", serumui.components.ButtonSpec { kind: .Ghost, size: .Md, fill: true }, p, .AmountClear)
+            serumui.components.button(mut v, "amount-done", "Done ", serumui.components.ButtonSpec { kind: .Primary, size: .Md, fill: true }, p, .AmountDone)
+        }
+    }
 }
 
 priv fn draw_live_date_picker(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
@@ -988,13 +1069,53 @@ priv fn draw_notes(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
     }
 }
 
-priv fn draw_account_picks(s: Model, mut v: ui.View<Msg>, p: serumui.Palette, dest: bool) {
-    let selected = if dest { s.to_ix } else { s.account_ix }
+priv fn account_option_labels(s: Model) -> Vec<str> {
+    let out: Vec<str> = []
     for i in 0..s.ledger.accounts.len() {
         let a = s.ledger.accounts[i].clone()
-        let kind: serumui.components.ButtonKind = if i == selected { .Primary } else { .Secondary }
-        let msg = if dest { Msg.ToAccount { ix: i } } else { Msg.Account { ix: i } }
-        serumui.components.button(mut v, if dest { "to-${a.id}" } else { "from-${a.id}" }, pad(a.name), serumui.components.ButtonSpec { kind, size: .Sm, fill: true }, p, msg)
+        let label = a.name.clone()
+        label.push(" · ")
+        label.push(kind_label(a.kind))
+        label.push(" ")
+        out.push(label)
+    }
+    out
+}
+
+priv fn draw_account_dropdown(s: Model, mut v: ui.View<Msg>, p: serumui.Palette, dest: bool) {
+    let options = account_option_labels(s)
+    let n = options.len()
+    if n == 0 { return }
+    let active = if dest { s.to_ix } else { s.account_ix }
+    let open = if dest { s.to_open } else { s.from_open }
+    let sel = if active < n { active } else { n - 1 }
+    let key = if dest { "to-acct" } else { "from-acct" }
+    let head = options[sel].clone()
+    head.push(if open { "▴ " } else { "▾ " })
+    serumui.components.button(
+        mut v, key, head,
+        serumui.components.ButtonSpec { kind: if open { .Primary } else { .Secondary }, size: .Md, fill: true },
+        p, if dest { .ToggleTo } else { .ToggleFrom }
+    )
+    if open {
+        for i in 0..n {
+            let on = i == sel
+            let row = if on { "✓ " } else { "  " }
+            row.push(options[i])
+            if dest {
+                serumui.components.button(
+                    mut v, "to-opt-${i}", row,
+                    serumui.components.ButtonSpec { kind: if on { .Primary } else { .Ghost }, size: .Sm, fill: true },
+                    p, .ToAccount { ix: i }
+                )
+            } else {
+                serumui.components.button(
+                    mut v, "from-opt-${i}", row,
+                    serumui.components.ButtonSpec { kind: if on { .Primary } else { .Ghost }, size: .Sm, fill: true },
+                    p, .Account { ix: i }
+                )
+            }
+        }
     }
 }
 
@@ -1046,21 +1167,52 @@ pub fn apply(mut s: Model, move msg: Msg) {
             s.selected_row = 0
             s.void_armed = 0
         }
-        .Kind { ix } => s.kind_ix = ix
-        .Status { ix } => s.status_ix = ix
-        .Account { ix } => s.account_ix = ix
-        .ToAccount { ix } => s.to_ix = ix
+        .Kind { ix } => {
+            s.kind_ix = ix
+            if entry_from_ix(s.kind_ix) is .Transfer && s.account_ix == s.to_ix {
+                s.to_ix = other_account_ix(s, s.account_ix)
+            }
+            close_entry_overlays(mut s)
+        }
+        .Status { ix } => {
+            s.status_ix = ix
+            close_entry_overlays(mut s)
+        }
+        .Account { ix } => pick_from_account(mut s, ix)
+        .ToAccount { ix } => pick_to_account(mut s, ix)
         .AccountKind { ix } => s.account_kind_ix = ix
-        .Amount { value } => s.amount = money_pad_typed(value)
-        .AmountDigit { digit } => s.amount = money_pad_digit(s.amount, digit)
-        .AmountDot => s.amount = money_pad_dot(s.amount)
-        .AmountBack => s.amount = money_pad_back(s.amount)
-        .Payee { value } => s.payee = value
-        .Category { value } => s.category = value
-        .Note { value } => s.note = value
+        .Amount { value } => {
+            begin_amount_edit(mut s)
+            s.amount = money_pad_typed(value)
+        }
+        .AmountDigit { digit } => {
+            begin_amount_edit(mut s)
+            s.amount = money_pad_digit(s.amount, digit)
+        }
+        .AmountDot => {
+            begin_amount_edit(mut s)
+            s.amount = money_pad_dot(s.amount)
+        }
+        .AmountBack => {
+            begin_amount_edit(mut s)
+            s.amount = money_pad_back(s.amount)
+        }
+        .Payee { value } => {
+            s.payee = value
+            close_entry_overlays(mut s)
+        }
+        .Category { value } => {
+            s.category = value
+            close_entry_overlays(mut s)
+        }
+        .Note { value } => {
+            s.note = value
+            close_entry_overlays(mut s)
+        }
         .Date { value } => {
             s.date = clamp_entry_date(value, s.today)
             s.cal = strip_end_for(s.date, s.today)
+            close_entry_overlays(mut s)
         }
         .NewAccountName { value } => s.new_account_name = value
         .Opening { value } => s.opening = money_pad_typed(value)
@@ -1107,7 +1259,35 @@ pub fn apply(mut s: Model, move msg: Msg) {
         }
         .PrevDays => shift_strip(mut s, -7)
         .NextDays => shift_strip(mut s, 7)
-        .OpenDatePicker => s.date_picker_open = true
+        .OpenDatePicker => {
+            s.date_picker_open = true
+            s.amount_open = false
+            s.from_open = false
+            s.to_open = false
+        }
+        .OpenAmountPad => {
+            s.amount_open = true
+            s.date_picker_open = false
+            s.from_open = false
+            s.to_open = false
+        }
+        .AmountDone => s.amount_open = false
+        .AmountClear => {
+            s.amount = ""
+            s.amount_replace = false
+        }
+        .ToggleFrom => {
+            s.from_open = !s.from_open
+            s.to_open = false
+            s.amount_open = false
+            s.date_picker_open = false
+        }
+        .ToggleTo => {
+            s.to_open = !s.to_open
+            s.from_open = false
+            s.amount_open = false
+            s.date_picker_open = false
+        }
         .ToggleSidebar => s.sidebar_open = !s.sidebar_open
         .PickRow { ix } => {
             s.selected_row = ix
@@ -1123,13 +1303,57 @@ pub fn apply(mut s: Model, move msg: Msg) {
             }
         }
         .SaveAccount => save_account(mut s)
-        .SaveEntry => save_entry(mut s)
+        .SaveEntry => {
+            close_entry_overlays(mut s)
+            save_entry(mut s)
+        }
     }
 }
 
 priv fn shift_strip(mut s: Model, delta: i64) {
     let next = iso_add_days(s.cal, delta, s.today)
     s.cal = if date_after(next, s.today, s.today) { s.today.clone() } else { next }
+}
+
+priv fn close_entry_overlays(mut s: Model) {
+    s.amount_open = false
+    s.date_picker_open = false
+    s.from_open = false
+    s.to_open = false
+}
+
+priv fn begin_amount_edit(mut s: Model) {
+    if s.amount_replace {
+        s.amount = ""
+        s.amount_replace = false
+    }
+}
+
+priv fn other_account_ix(s: Model, avoid: u64) -> u64 {
+    for i in 0..s.ledger.accounts.len() {
+        if i != avoid { return i }
+    }
+    avoid
+}
+
+priv fn pick_from_account(mut s: Model, ix: u64) {
+    s.account_ix = ix
+    if entry_from_ix(s.kind_ix) is .Transfer && s.to_ix == ix {
+        s.to_ix = other_account_ix(s, ix)
+    }
+    s.from_open = false
+    s.amount_open = false
+    s.date_picker_open = false
+}
+
+priv fn pick_to_account(mut s: Model, ix: u64) {
+    s.to_ix = ix
+    if s.account_ix == ix {
+        s.account_ix = other_account_ix(s, ix)
+    }
+    s.to_open = false
+    s.amount_open = false
+    s.date_picker_open = false
 }
 
 pub fn opens_money_sheet(msg: Msg) -> bool {
@@ -1141,7 +1365,7 @@ pub fn opens_money_sheet(msg: Msg) -> bool {
 
 pub fn live_pad_msg(msg: Msg) -> bool {
     match msg {
-        .AmountDigit { .. } | .AmountDot | .AmountBack
+        .AmountDigit { .. } | .AmountDot | .AmountBack | .AmountClear | .OpenAmountPad
         | .OpeningDigit { .. } | .OpeningDot | .OpeningBack
         | .MarketDigit { .. } | .MarketDot | .MarketBack
         | .FocusMoney => true
@@ -1293,6 +1517,10 @@ priv fn open_entry_dialog(mut s: Model) {
     s.date = s.today.clone()
     s.cal = s.today.clone()
     s.date_picker_open = false
+    s.amount_open = false
+    s.amount_replace = false
+    s.from_open = false
+    s.to_open = false
     s.account_ix = 0
     s.to_ix = if s.ledger.accounts.len() > 1 { 1 } else { 0 }
     s.error = ""
@@ -1315,6 +1543,10 @@ priv fn open_edit_dialog(mut s: Model, id: i64) {
     s.date = clamp_entry_date(e.occurred_on, s.today)
     s.cal = strip_end_for(s.date, s.today)
     s.date_picker_open = false
+    s.amount_open = false
+    s.amount_replace = true
+    s.from_open = false
+    s.to_open = false
     s.account_ix = account_ix(s.ledger, e.account_id)
     s.to_ix = if e.kind is .Transfer { account_ix(s.ledger, e.to_account_id) } else if s.ledger.accounts.len() > 1 { 1 } else { 0 }
     s.error = ""
@@ -1333,6 +1565,10 @@ priv fn close_entry_dialog(mut s: Model) {
     s.date = s.today.clone()
     s.cal = s.today.clone()
     s.date_picker_open = false
+    s.amount_open = false
+    s.amount_replace = false
+    s.from_open = false
+    s.to_open = false
 }
 
 priv fn mark_entry_status(mut s: Model, id: i64, status: EntryStatus) {
@@ -1434,4 +1670,8 @@ priv fn save_entry(mut s: Model) {
     s.edit_id = 0
     s.status_ix = 0
     s.date_picker_open = false
+    s.amount_open = false
+    s.amount_replace = false
+    s.from_open = false
+    s.to_open = false
 }
