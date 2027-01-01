@@ -8,6 +8,7 @@
 *.obj
 /blood_money
 /native
+/Blood Money.app
 *.sqlite
 *.sqlite-wal
 *.sqlite-shm
