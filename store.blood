@@ -21,6 +21,12 @@ priv struct EntryRow {
     priv note: str
     priv occurred_on: str
     priv voided: i64
+    priv status: str
+}
+
+@derive(sql.Row)
+priv struct SqlRow {
+    priv sql: str
 }
 
 @derive(Copy, sql.Row)
@@ -52,7 +58,8 @@ pub fn ensure_schema() needs { sql.Db } fails { sql.Error } {
             payee TEXT NOT NULL,
             note TEXT NOT NULL,
             occurred_on TEXT NOT NULL,
-            voided INTEGER NOT NULL
+            voided INTEGER NOT NULL,
+            status TEXT NOT NULL DEFAULT 'Posted'
         );
         CREATE TABLE IF NOT EXISTS meta (
             id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -64,6 +71,21 @@ pub fn ensure_schema() needs { sql.Db } fails { sql.Error } {
             started INTEGER NOT NULL
         );
     """)?
+    migrate_entry_status()?
+}
+
+priv fn migrate_entry_status() needs { sql.Db } fails { sql.Error } {
+    let row = sql.query_opt<SqlRow>(
+        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'entries'",
+        [],
+    )?
+    if row is .Some(found) {
+        if found.sql.contains("status") { return }
+    }
+    let _ = sql.exec(
+        "ALTER TABLE entries ADD COLUMN status TEXT NOT NULL DEFAULT 'Posted'",
+        [],
+    )?
 }
 
 pub fn load_ledger() -> blood_money.Ledger needs { sql.Db } fails { sql.Error } {
@@ -73,7 +95,7 @@ pub fn load_ledger() -> blood_money.Ledger needs { sql.Db } fails { sql.Error } 
         [],
     )?
     let entries = sql.query_as<EntryRow>(
-        "SELECT id, kind, account_id, to_account_id, amount_cents, category, payee, note, occurred_on, voided FROM entries ORDER BY id",
+        "SELECT id, kind, account_id, to_account_id, amount_cents, category, payee, note, occurred_on, voided, status FROM entries ORDER BY id",
         [],
     )?
     let ledger = blood_money.empty_ledger()
@@ -97,6 +119,7 @@ pub fn load_ledger() -> blood_money.Ledger needs { sql.Db } fails { sql.Error } 
             payee: row.payee.clone()
             note: row.note.clone()
             occurred_on: row.occurred_on.clone()
+            status: parse_entry_status(row.status)
             voided: row.voided != 0
         })
         if row.id >= ledger.next_entry_id { ledger.next_entry_id = row.id + 1 }
@@ -126,7 +149,7 @@ pub fn save_ledger(ledger: blood_money.Ledger) needs { sql.Db } fails { sql.Erro
             }
             for e in ledger.entries {
                 let _ = sql.exec(
-                    "INSERT INTO entries(id, kind, account_id, to_account_id, amount_cents, category, payee, note, occurred_on, voided) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    "INSERT INTO entries(id, kind, account_id, to_account_id, amount_cents, category, payee, note, occurred_on, voided, status) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     [
                         sql.int(e.id),
                         sql.text(entry_store(e.kind)),
@@ -138,6 +161,7 @@ pub fn save_ledger(ledger: blood_money.Ledger) needs { sql.Db } fails { sql.Erro
                         sql.text(e.note),
                         sql.text(e.occurred_on),
                         sql.int(if e.voided { 1 } else { 0 }),
+                        sql.text(status_store(e.status)),
                     ],
                 )?
             }
@@ -169,6 +193,10 @@ priv fn parse_entry_kind(s: str) -> blood_money.EntryKind {
     }
 }
 
+priv fn parse_entry_status(s: str) -> blood_money.EntryStatus {
+    if s == "Pending" { .Pending } else { .Posted }
+}
+
 priv fn kind_store(kind: blood_money.AccountKind) -> str {
     match kind {
         .Checking => "Checking"
@@ -186,6 +214,13 @@ priv fn entry_store(kind: blood_money.EntryKind) -> str {
         .Spend => "Spend"
         .Income => "Income"
         .Transfer => "Transfer"
+    }
+}
+
+priv fn status_store(status: blood_money.EntryStatus) -> str {
+    match status {
+        .Pending => "Pending"
+        .Posted => "Posted"
     }
 }
 

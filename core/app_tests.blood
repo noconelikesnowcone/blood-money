@@ -114,6 +114,58 @@ test "amount pad clicks edit the live money draft" {
     assert s.amount == "12.9"
 }
 
+test "editing an entry opens the sheet with the selected values" {
+    let s = boot_sample("2026-12-29")
+    apply(mut s, .Tab { ix: 1 })
+    apply(mut s, .PickRow { ix: 0 })
+    apply(mut s, .EditEntry { id: 5 })
+    assert s.entry_dialog
+    assert s.edit_id == 5
+    assert s.kind_ix == 2
+    assert s.amount == "400.00"
+    assert s.payee == "Transfer"
+    assert s.status_ix == 0
+}
+
+test "saving a correction updates the selected entry" {
+    let s = boot_sample("2026-12-29")
+    let before = s.ledger.entries.len()
+    apply(mut s, .EditEntry { id: 3 })
+    apply(mut s, .Amount { value: "70.00" })
+    apply(mut s, .Payee { value: "Harbor Market" })
+    apply(mut s, .Category { value: "Groceries" })
+    apply(mut s, .Status { ix: 1 })
+    apply(mut s, .SaveEntry)
+    assert !s.entry_dialog
+    assert s.edit_id == 0
+    assert s.ledger.entries.len() == before
+    let .Some(entry) = entry_by_id(s.ledger, 3) else {
+        assert false
+        return
+    }
+    assert entry.amount_cents == 7000
+    assert entry.status is .Pending
+    assert account_balance(s.ledger, 1) == 428055 + 520000 - 186042 - 7000 - 40000
+}
+
+test "marking a ledger entry pending keeps the balance" {
+    let s = boot_sample("2026-12-29")
+    let before = account_balance(s.ledger, 1)
+    apply(mut s, .MarkPending { id: 3 })
+    let .Some(entry) = entry_by_id(s.ledger, 3) else {
+        assert false
+        return
+    }
+    assert entry.status is .Pending
+    assert account_balance(s.ledger, 1) == before
+    apply(mut s, .MarkPosted { id: 3 })
+    let .Some(posted) = entry_by_id(s.ledger, 3) else {
+        assert false
+        return
+    }
+    assert posted.status is .Posted
+}
+
 test "picking a calendar day updates the live entry date" {
     let s = boot_sample("2026-12-29")
     apply(mut s, .OpenEntryDialog)

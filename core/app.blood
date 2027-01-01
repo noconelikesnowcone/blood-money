@@ -26,6 +26,10 @@ pub enum Msg {
     Void { id: i64 }
     OpenEntryDialog
     CloseEntryDialog
+    EditEntry { id: i64 }
+    Status { ix: u64 }
+    MarkPending { id: i64 }
+    MarkPosted { id: i64 }
     Journal { value: str }
     SaveJournal
     StartClean
@@ -82,6 +86,8 @@ pub struct Model {
     pub sidebar_open: bool = true
     pub selected_row: u64 = 0
     pub cal: str = "2026-12-01"
+    pub edit_id: i64 = 0
+    pub status_ix: u64 = 0
 }
 
 priv fn open_notes(move text: str) -> (Option<ui.SharedDocument>, Option<ui.authority.Owner>) {
@@ -543,7 +549,8 @@ priv fn live_ledger_rows(ledger: Ledger) -> Vec<Vec<str>> {
         i -= 1
         let e = ledger.entries[i].clone()
         let payee = if e.voided { "${e.payee} (voided)" } else { e.payee.clone() }
-        rows.push([pad(e.occurred_on), pad(payee), pad(signed_amount(e))])
+        let status = if e.voided { "Voided" } else { status_label(e.status) }
+        rows.push([pad(e.occurred_on), pad(payee), pad(signed_amount(e)), pad(status)])
     }
     rows
 }
@@ -587,19 +594,28 @@ priv fn draw_ledger(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
         return
     }
     serumui.components.data_table(
-        mut v, "ledger-table", ["Date ", "Payee ", "Amount "], live_ledger_rows(s.ledger), s.selected_row, p,
+        mut v, "ledger-table", ["Date ", "Payee ", "Amount ", "Status "], live_ledger_rows(s.ledger), s.selected_row, p,
         { i => Msg.PickRow { ix: i } }
     )
     if selected_entry(s) is .Some(e) {
         serumui.components.card(mut v, "entry-detail", pad(e.payee), entry_detail(s.ledger, e), p) { mut v =>
             v.row("meta", ui.Box { h: .Hug, gap: 8.0, align: .Center }) { mut v =>
                 serumui.components.badge(mut v, "kind", pad(entry_label(e.kind)), entry_tone(e.kind), p)
+                serumui.components.badge(mut v, "status", pad(if e.voided { "Voided" } else { status_label(e.status) }), if e.voided { .Neutral } else if e.status is .Pending { .Warn } else { .Ok }, p)
                 metric_value(mut v, "amt", pad(signed_amount(e)), p)
             }
             if e.voided {
                 serumui.components.badge(mut v, "voided", "Voided ", .Neutral, p)
             } else {
-                serumui.components.confirm_button(mut v, "void", "Void ", s.void_armed == e.id, p, .ArmVoid { id: e.id }, .Void { id: e.id })
+                v.row("entry-actions", ui.Box { h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                    serumui.components.button(mut v, "edit", "Edit ", serumui.components.ButtonSpec { kind: .Secondary, size: .Sm }, p, .EditEntry { id: e.id })
+                    if e.status is .Pending {
+                        serumui.components.button(mut v, "posted", "Mark posted ", serumui.components.ButtonSpec { kind: .Secondary, size: .Sm }, p, .MarkPosted { id: e.id })
+                    } else {
+                        serumui.components.button(mut v, "pending", "Mark pending ", serumui.components.ButtonSpec { kind: .Secondary, size: .Sm }, p, .MarkPending { id: e.id })
+                    }
+                    serumui.components.confirm_button(mut v, "void", "Void ", s.void_armed == e.id, p, .ArmVoid { id: e.id }, .Void { id: e.id })
+                }
             }
         }
     }
@@ -663,7 +679,9 @@ priv fn entry_tone(kind: EntryKind) -> serumui.components.BadgeTone {
 }
 
 priv fn draw_entry_dialog(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
-    serumui.components.sheet(mut v, "entry-sheet", "Add entry ", p, { mut v =>
+    let title = if s.edit_id != 0 { "Edit entry " } else { "Add entry " }
+    let save_label = if s.edit_id != 0 { "Save correction " } else { "Add entry " }
+    serumui.components.sheet(mut v, "entry-sheet", title, p, { mut v =>
         if !s.error.is_empty() {
             let err = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_MEDIUM), color: .Some(p.danger) })
             v.text("entry-error", pad(s.error), err)
@@ -677,6 +695,7 @@ priv fn draw_entry_dialog(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
             }
         } else {
             serumui.components.tabs(mut v, "kind", ["Spend ", "Income ", "Transfer "], s.kind_ix, 280.0, p, { i => Msg.Kind { ix: i } })
+            serumui.components.tabs(mut v, "status", ["Posted ", "Pending "], s.status_ix, 200.0, p, { i => Msg.Status { ix: i } })
             draw_pad(mut v, "amount", "Amount ", s.amount, p, .Amount)
             labeled_field(mut v, "payee", "Payee ", s.payee, p, { move value => Msg.Payee { value } })
             if !(entry_from_ix(s.kind_ix) is .Transfer) {
@@ -691,7 +710,7 @@ priv fn draw_entry_dialog(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
                 draw_account_picks(s, mut v, p, true)
             }
             v.row("entry-actions", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
-                serumui.components.button(mut v, "save-entry", "Add entry ", serumui.components.ButtonSpec { kind: .Primary, size: .Md, fill: true }, p, .SaveEntry)
+                serumui.components.button(mut v, "save-entry", save_label, serumui.components.ButtonSpec { kind: .Primary, size: .Md, fill: true }, p, .SaveEntry)
                 serumui.components.button(mut v, "cancel-entry", "Cancel ", serumui.components.ButtonSpec { kind: .Ghost, size: .Md, fill: true }, p, .CloseEntryDialog)
             }
         }
@@ -962,6 +981,7 @@ pub fn apply(mut s: Model, move msg: Msg) {
             s.void_armed = 0
         }
         .Kind { ix } => s.kind_ix = ix
+        .Status { ix } => s.status_ix = ix
         .Account { ix } => s.account_ix = ix
         .ToAccount { ix } => s.to_ix = ix
         .AccountKind { ix } => s.account_kind_ix = ix
@@ -1011,6 +1031,9 @@ pub fn apply(mut s: Model, move msg: Msg) {
         .CloseAccountDialog => close_account_dialog(mut s)
         .OpenEntryDialog => open_entry_dialog(mut s)
         .CloseEntryDialog => close_entry_dialog(mut s)
+        .EditEntry { id } => open_edit_dialog(mut s, id)
+        .MarkPending { id } => mark_entry_status(mut s, id, .Pending)
+        .MarkPosted { id } => mark_entry_status(mut s, id, .Posted)
         .PickDay { day } => {
             let d = parse_iso(s.cal, s.today)
             let dim = std.time.days_in_month(d.year, d.month).to_u64()
@@ -1046,7 +1069,7 @@ priv fn shift_month(mut s: Model, delta: i64) {
 
 pub fn opens_money_sheet(msg: Msg) -> bool {
     match msg {
-        .OpenEntryDialog | .OpenAccountDialog | .PickInvestment { .. } => true
+        .OpenEntryDialog | .EditEntry { .. } | .OpenAccountDialog | .PickInvestment { .. } => true
         _ => false
     }
 }
@@ -1110,6 +1133,8 @@ priv fn start_clean(mut s: Model) {
     s.entry_dialog = false
     s.market_dialog = false
     s.selected_row = 0
+    s.edit_id = 0
+    s.status_ix = 0
     s.error = ""
     s.status = "Clean ledger ready. Add an account to begin."
     reset_notes(mut s, false)
@@ -1130,6 +1155,8 @@ priv fn load_sample(mut s: Model) {
     s.entry_dialog = false
     s.market_dialog = false
     s.selected_row = 0
+    s.edit_id = 0
+    s.status_ix = 0
     s.error = ""
     s.status = "Sample ledger loaded."
     reset_notes(mut s, true)
@@ -1191,7 +1218,9 @@ priv fn open_entry_dialog(mut s: Model) {
     s.entry_dialog = true
     s.account_dialog = false
     s.market_dialog = false
+    s.edit_id = 0
     s.kind_ix = 0
+    s.status_ix = 0
     s.amount = ""
     s.payee = ""
     s.category = ""
@@ -1203,15 +1232,47 @@ priv fn open_entry_dialog(mut s: Model) {
     s.error = ""
 }
 
+priv fn open_edit_dialog(mut s: Model, id: i64) {
+    let .Some(e) = entry_by_id(s.ledger, id) else { return }
+    if e.voided { return }
+    s.tab = 1
+    s.entry_dialog = true
+    s.account_dialog = false
+    s.market_dialog = false
+    s.edit_id = e.id
+    s.kind_ix = entry_ix(e.kind)
+    s.status_ix = status_ix(e.status)
+    s.amount = cents_input(e.amount_cents)
+    s.payee = e.payee.clone()
+    s.category = e.category.clone()
+    s.note = e.note.clone()
+    s.date = e.occurred_on.clone()
+    s.cal = month_start(e.occurred_on)
+    s.account_ix = account_ix(s.ledger, e.account_id)
+    s.to_ix = if e.kind is .Transfer { account_ix(s.ledger, e.to_account_id) } else if s.ledger.accounts.len() > 1 { 1 } else { 0 }
+    s.error = ""
+    s.void_armed = 0
+}
+
 priv fn close_entry_dialog(mut s: Model) {
     s.entry_dialog = false
+    s.edit_id = 0
     s.kind_ix = 0
+    s.status_ix = 0
     s.amount = ""
     s.payee = ""
     s.category = ""
     s.note = ""
     s.date = s.today.clone()
     s.cal = month_start(s.today)
+}
+
+priv fn mark_entry_status(mut s: Model, id: i64, status: EntryStatus) {
+    if set_entry_status(mut s.ledger, id, status) {
+        s.sample = false
+        s.dirty = true
+        s.status = if status is .Pending { "Entry marked pending." } else { "Entry marked posted." }
+    }
 }
 
 priv fn close_account_dialog(mut s: Model) {
@@ -1265,11 +1326,30 @@ priv fn save_entry(mut s: Model) {
     let kind = entry_from_ix(s.kind_ix)
     let from = account_id_at(s.ledger, s.account_ix)
     let to = account_id_at(s.ledger, s.to_ix)
-    let _ = add_entry(mut s.ledger, kind, from, to, amount, s.category, s.payee, s.note, s.date) catch {
-        err => {
-            s.error = ledger_error_text(err)
+    let status = status_from_ix(s.status_ix)
+    if s.edit_id != 0 {
+        let saved = update_entry(mut s.ledger, s.edit_id, kind, from, to, amount, s.category, s.payee, s.note, s.date, status) catch {
+            err => {
+                s.error = ledger_error_text(err)
+                return
+            }
+        }
+        if !saved {
+            s.error = "That entry could not be updated."
             return
         }
+        s.status = "Entry updated."
+    } else {
+        let id = add_entry(mut s.ledger, kind, from, to, amount, s.category, s.payee, s.note, s.date) catch {
+            err => {
+                s.error = ledger_error_text(err)
+                return
+            }
+        }
+        if status is .Pending {
+            let _ = set_entry_status(mut s.ledger, id, .Pending)
+        }
+        s.status = "Entry saved."
     }
     s.amount = ""
     s.payee = ""
@@ -1277,7 +1357,8 @@ priv fn save_entry(mut s: Model) {
     s.note = ""
     s.sample = false
     s.dirty = true
-    s.status = "Entry saved."
     s.tab = 1
     s.entry_dialog = false
+    s.edit_id = 0
+    s.status_ix = 0
 }

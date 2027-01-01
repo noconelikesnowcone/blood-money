@@ -7,6 +7,9 @@ pub enum AccountKind { Checking, Savings, Cash, Credit, GiftCard, DigitalCash, I
 @derive(Copy, Eq, Show)
 pub enum EntryKind { Spend, Income, Transfer }
 
+@derive(Copy, Eq, Show)
+pub enum EntryStatus { Pending, Posted }
+
 pub struct Account {
     pub id: i64
     pub name: str
@@ -24,6 +27,7 @@ pub struct Entry {
     pub payee: str
     pub note: str
     pub occurred_on: str
+    pub status: EntryStatus
     pub voided: bool
 }
 
@@ -96,6 +100,29 @@ pub fn entry_from_ix(ix: u64) -> EntryKind {
     }
 }
 
+pub fn entry_ix(kind: EntryKind) -> u64 {
+    match kind {
+        .Spend => 0
+        .Income => 1
+        .Transfer => 2
+    }
+}
+
+pub fn status_label(status: EntryStatus) -> str {
+    match status {
+        .Pending => "Pending"
+        .Posted => "Posted"
+    }
+}
+
+pub fn status_from_ix(ix: u64) -> EntryStatus {
+    if ix == 1 { .Pending } else { .Posted }
+}
+
+pub fn status_ix(status: EntryStatus) -> u64 {
+    if status is .Pending { 1 } else { 0 }
+}
+
 pub fn add_account(mut ledger: Ledger, name: str, kind: AccountKind, opening_cents: i64) -> i64 fails { LedgerError } {
     let trimmed = name.trim()
     if trimmed.is_empty() { fail .EmptyName }
@@ -124,29 +151,66 @@ pub fn add_entry(
     note: str,
     occurred_on: str,
 ) -> i64 fails { LedgerError } {
-    if amount_cents <= 0 { fail .BadAmount }
-    if !has_account(ledger, account_id) { fail .UnknownAccount }
-    if kind is .Transfer {
-        if !has_account(ledger, to_account_id) { fail .UnknownAccount }
-        if account_id == to_account_id { fail .SameAccount }
-    }
-    let who = payee.trim()
-    if who.is_empty() && !(kind is .Transfer) { fail .EmptyPayee }
+    let fields = checked_entry(ledger, kind, account_id, to_account_id, amount_cents, category, payee, note, occurred_on)?
     let id = ledger.next_entry_id
     ledger.next_entry_id += 1
     ledger.entries.push(Entry {
         id
-        kind
-        account_id
-        to_account_id: if kind is .Transfer { to_account_id } else { 0 }
-        amount_cents
-        category: category.trim().clone()
-        payee: if who.is_empty() { "Transfer" } else { who.clone() }
-        note: note.trim().clone()
-        occurred_on: occurred_on.clone()
+        kind: fields.kind
+        account_id: fields.account_id
+        to_account_id: fields.to_account_id
+        amount_cents: fields.amount_cents
+        category: fields.category
+        payee: fields.payee
+        note: fields.note
+        occurred_on: fields.occurred_on
+        status: .Posted
         voided: false
     })
     id
+}
+
+pub fn update_entry(
+    mut ledger: Ledger,
+    id: i64,
+    kind: EntryKind,
+    account_id: i64,
+    to_account_id: i64,
+    amount_cents: i64,
+    category: str,
+    payee: str,
+    note: str,
+    occurred_on: str,
+    status: EntryStatus,
+) -> bool fails { LedgerError } {
+    let fields = checked_entry(ledger, kind, account_id, to_account_id, amount_cents, category, payee, note, occurred_on)?
+    for i in 0..ledger.entries.len() {
+        if ledger.entries[i].id == id {
+            if ledger.entries[i].voided { return false }
+            ledger.entries[i].kind = fields.kind
+            ledger.entries[i].account_id = fields.account_id
+            ledger.entries[i].to_account_id = fields.to_account_id
+            ledger.entries[i].amount_cents = fields.amount_cents
+            ledger.entries[i].category = fields.category
+            ledger.entries[i].payee = fields.payee
+            ledger.entries[i].note = fields.note
+            ledger.entries[i].occurred_on = fields.occurred_on
+            ledger.entries[i].status = status
+            return true
+        }
+    }
+    false
+}
+
+pub fn set_entry_status(mut ledger: Ledger, id: i64, status: EntryStatus) -> bool {
+    for i in 0..ledger.entries.len() {
+        if ledger.entries[i].id == id {
+            if ledger.entries[i].voided { return false }
+            ledger.entries[i].status = status
+            return true
+        }
+    }
+    false
 }
 
 pub fn void_entry(mut ledger: Ledger, id: i64) -> bool {
@@ -157,6 +221,55 @@ pub fn void_entry(mut ledger: Ledger, id: i64) -> bool {
         }
     }
     false
+}
+
+pub fn entry_by_id(ledger: Ledger, id: i64) -> Option<Entry> {
+    for e in ledger.entries {
+        if e.id == id { return .Some(e.clone()) }
+    }
+    .None
+}
+
+priv struct EntryFields {
+    priv kind: EntryKind
+    priv account_id: i64
+    priv to_account_id: i64
+    priv amount_cents: i64
+    priv category: str
+    priv payee: str
+    priv note: str
+    priv occurred_on: str
+}
+
+priv fn checked_entry(
+    ledger: Ledger,
+    kind: EntryKind,
+    account_id: i64,
+    to_account_id: i64,
+    amount_cents: i64,
+    category: str,
+    payee: str,
+    note: str,
+    occurred_on: str,
+) -> EntryFields fails { LedgerError } {
+    if amount_cents <= 0 { fail .BadAmount }
+    if !has_account(ledger, account_id) { fail .UnknownAccount }
+    if kind is .Transfer {
+        if !has_account(ledger, to_account_id) { fail .UnknownAccount }
+        if account_id == to_account_id { fail .SameAccount }
+    }
+    let who = payee.trim()
+    if who.is_empty() && !(kind is .Transfer) { fail .EmptyPayee }
+    EntryFields {
+        kind
+        account_id
+        to_account_id: if kind is .Transfer { to_account_id } else { 0 }
+        amount_cents
+        category: category.trim().clone()
+        payee: if who.is_empty() { "Transfer" } else { who.clone() }
+        note: note.trim().clone()
+        occurred_on: occurred_on.clone()
+    }
 }
 
 pub fn has_account(ledger: Ledger, id: i64) -> bool {
@@ -175,6 +288,13 @@ pub fn account_name(ledger: Ledger, id: i64) -> str {
 
 pub fn account_id_at(ledger: Ledger, ix: u64) -> i64 {
     if ix < ledger.accounts.len() { ledger.accounts[ix].id } else { 0 }
+}
+
+pub fn account_ix(ledger: Ledger, id: i64) -> u64 {
+    for i in 0..ledger.accounts.len() {
+        if ledger.accounts[i].id == id { return i }
+    }
+    0
 }
 
 pub fn account_kind(ledger: Ledger, id: i64) -> AccountKind {
@@ -310,6 +430,9 @@ pub fn is_sample_ledger(ledger: Ledger) -> bool {
     if ledger.entries[2].payee != "Harbor Market" { return false }
     if ledger.entries[3].payee != "Corner Noodles" { return false }
     if ledger.entries[4].payee != "Transfer" { return false }
+    for e in ledger.entries {
+        if !(e.status is .Posted) || e.voided { return false }
+    }
     true
 }
 
@@ -320,11 +443,11 @@ pub fn seed_sample(today: str) -> Ledger {
     ledger.accounts.push(Account { id: 3, name: "Wallet", kind: .Cash, opening_cents: 8400 })
     ledger.next_account_id = 4
     let month = if today.len() >= 8 { today[0..8].clone() } else { "2026-12-" }
-    ledger.entries.push(Entry { id: 1, kind: .Income, account_id: 1, to_account_id: 0, amount_cents: 520000, category: "Pay", payee: "Northline Studio", note: "December paycheck", occurred_on: "${month}02", voided: false })
-    ledger.entries.push(Entry { id: 2, kind: .Spend, account_id: 1, to_account_id: 0, amount_cents: 186042, category: "Housing", payee: "Oak & Pine Rent", note: "December rent", occurred_on: "${month}08", voided: false })
-    ledger.entries.push(Entry { id: 3, kind: .Spend, account_id: 1, to_account_id: 0, amount_cents: 6475, category: "Groceries", payee: "Harbor Market", note: "", occurred_on: "${month}14", voided: false })
-    ledger.entries.push(Entry { id: 4, kind: .Spend, account_id: 3, to_account_id: 0, amount_cents: 1250, category: "Dining", payee: "Corner Noodles", note: "Lunch", occurred_on: "${month}18", voided: false })
-    ledger.entries.push(Entry { id: 5, kind: .Transfer, account_id: 1, to_account_id: 2, amount_cents: 40000, category: "", payee: "Transfer", note: "Move to savings", occurred_on: "${month}21", voided: false })
+    ledger.entries.push(Entry { id: 1, kind: .Income, account_id: 1, to_account_id: 0, amount_cents: 520000, category: "Pay", payee: "Northline Studio", note: "December paycheck", occurred_on: "${month}02", status: .Posted, voided: false })
+    ledger.entries.push(Entry { id: 2, kind: .Spend, account_id: 1, to_account_id: 0, amount_cents: 186042, category: "Housing", payee: "Oak & Pine Rent", note: "December rent", occurred_on: "${month}08", status: .Posted, voided: false })
+    ledger.entries.push(Entry { id: 3, kind: .Spend, account_id: 1, to_account_id: 0, amount_cents: 6475, category: "Groceries", payee: "Harbor Market", note: "", occurred_on: "${month}14", status: .Posted, voided: false })
+    ledger.entries.push(Entry { id: 4, kind: .Spend, account_id: 3, to_account_id: 0, amount_cents: 1250, category: "Dining", payee: "Corner Noodles", note: "Lunch", occurred_on: "${month}18", status: .Posted, voided: false })
+    ledger.entries.push(Entry { id: 5, kind: .Transfer, account_id: 1, to_account_id: 2, amount_cents: 40000, category: "", payee: "Transfer", note: "Move to savings", occurred_on: "${month}21", status: .Posted, voided: false })
     ledger.next_entry_id = 6
     ledger
 }

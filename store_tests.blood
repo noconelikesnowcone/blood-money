@@ -9,6 +9,64 @@ test "round-trips a seeded ledger through SQLite memory" {
         assert loaded.entries.len() == original.entries.len()
         assert blood_money.net_worth(loaded) == blood_money.net_worth(original)
         assert loaded.next_entry_id == original.next_entry_id
+        assert loaded.entries[0].status is .Posted
+    }
+}
+
+test "round-trips pending entry status" {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Fixed, sql.sqlite.Memory } {
+        let ledger = blood_money.empty_ledger()
+        let checking = blood_money.add_account(mut ledger, "Checking", .Checking, 10000)?
+        let id = blood_money.add_entry(mut ledger, .Spend, checking, 0, 2500, "Food", "Market", "", "2026-12-03")?
+        assert blood_money.set_entry_status(mut ledger, id, .Pending)
+        save_ledger(ledger)?
+        let loaded = load_ledger()?
+        assert loaded.entries.len() == 1
+        assert loaded.entries[0].status is .Pending
+        assert blood_money.account_balance(loaded, checking) == 7500
+    }
+}
+
+test "an older entries table without status loads as posted" {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Fixed, sql.sqlite.Memory } {
+        sql.exec_script("""
+            CREATE TABLE accounts (
+                id INTEGER PRIMARY KEY,
+                name TEXT NOT NULL UNIQUE,
+                kind TEXT NOT NULL,
+                opening_cents INTEGER NOT NULL
+            );
+            CREATE TABLE entries (
+                id INTEGER PRIMARY KEY,
+                kind TEXT NOT NULL,
+                account_id INTEGER NOT NULL,
+                to_account_id INTEGER NOT NULL,
+                amount_cents INTEGER NOT NULL,
+                category TEXT NOT NULL,
+                payee TEXT NOT NULL,
+                note TEXT NOT NULL,
+                occurred_on TEXT NOT NULL,
+                voided INTEGER NOT NULL
+            );
+            CREATE TABLE meta (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                next_account_id INTEGER NOT NULL,
+                next_entry_id INTEGER NOT NULL
+            );
+            CREATE TABLE settings (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                started INTEGER NOT NULL
+            );
+            INSERT INTO accounts(id, name, kind, opening_cents) VALUES(1, 'Checking', 'Checking', 10000);
+            INSERT INTO entries(id, kind, account_id, to_account_id, amount_cents, category, payee, note, occurred_on, voided)
+                VALUES(1, 'Spend', 1, 0, 2500, 'Food', 'Market', '', '2026-12-03', 0);
+            INSERT INTO meta(id, next_account_id, next_entry_id) VALUES(1, 2, 2);
+        """)?
+        let loaded = load_ledger()?
+        assert loaded.entries.len() == 1
+        assert loaded.entries[0].status is .Posted
+        assert loaded.entries[0].payee == "Market"
+        assert blood_money.account_balance(loaded, 1) == 7500
     }
 }
 
