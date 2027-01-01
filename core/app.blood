@@ -174,7 +174,28 @@ pub fn started_code(s: Model) -> i64 {
 }
 
 priv fn palette() -> serumui.Palette {
-    serumui.palette(ui.tokens.Theme.Dark, .CrimsonNocturne)
+    let surface = ui.Color.from_rgb(0x10141cu32, 1.0)
+    let accent = ui.Color.from_rgb(0xf4f6f8u32, 1.0)
+    serumui.Palette {
+        bg: ui.Color.from_rgb(0x07090du32, 1.0)
+        sunken: ui.Color.from_rgb(0x07090du32, 1.0)
+        surface
+        raised: ui.Color.from_rgb(0x161b24u32, 1.0)
+        overlay: ui.Color.from_rgb(0x161b24u32, 1.0)
+        selected: ui.Color.from_rgb(0x1c2430u32, 1.0)
+        border: ui.Color.from_rgb(0x2a3340u32, 1.0)
+        subtle: ui.Color.from_rgb(0x2a3340u32, 0.55)
+        text: ui.Color.from_rgb(0xf3f5f7u32, 1.0)
+        muted: ui.Color.from_rgb(0x8d97a6u32, 1.0)
+        faint: ui.Color.from_rgb(0x5d6774u32, 1.0)
+        accent
+        accent_soft: ui.Color.over_srgb(surface, accent, 0.10)
+        link: ui.Color.from_rgb(0x9eb6d4u32, 1.0)
+        ok: ui.Color.from_rgb(0x3dcc7au32, 1.0)
+        warn: ui.Color.from_rgb(0xf0c14du32, 1.0)
+        danger: ui.Color.from_rgb(0xff6b5au32, 1.0)
+        border_w: 1.0
+    }
 }
 
 priv fn compact(v: ui.View<Msg>) -> bool {
@@ -185,21 +206,6 @@ priv fn phone(v: ui.View<Msg>) -> bool {
     v.vp().w < 560.0
 }
 
-priv fn live_nav_width(v: ui.View<Msg>) -> f32 {
-    let w = v.vp().w - 40.0
-    if w < 320.0 { 320.0 } else { w }
-}
-
-priv fn month_start(iso: str) -> str {
-    if iso.len() >= 7 {
-        let out = iso[0..7].clone()
-        out.push("-01")
-        out
-    } else {
-        "2026-12-01"
-    }
-}
-
 priv fn parse_iso(raw: str, fallback: str) -> std.time.Date {
     std.time.parse_date(raw) catch {
         std.Malformed { .. } => {
@@ -208,19 +214,6 @@ priv fn parse_iso(raw: str, fallback: str) -> std.time.Date {
             }
         }
     }
-}
-
-priv fn iso_from_day(cal: str, day: u64, fallback: str) -> str {
-    let d = parse_iso(cal, fallback)
-    let out = ""
-    std.text.push_i64(mut out, d.year.to_i64())
-    out.push("-")
-    if d.month < 10 { out.push("0") }
-    std.text.push_u64(mut out, d.month.to_u64())
-    out.push("-")
-    if day < 10 { out.push("0") }
-    std.text.push_u64(mut out, day)
-    out
 }
 
 priv fn iso_add_days(iso: str, n: i64, fallback: str) -> str {
@@ -318,9 +311,9 @@ priv fn month_title(cal: str, fallback: str) -> str {
 
 pub fn draw(s: Model, mut v: ui.View<Msg>) {
     let p = palette()
-    let root_st = v.style(ui.Style { pad: ui.Insets.all(16.0), bg: .Some(p.bg) })
+    let root_st = v.style(ui.Style { pad: ui.Insets.all(12.0), bg: .Some(p.bg) })
     v.stack("shell", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-        v.col("root", ui.Box { gap: 12.0, h: .Fill, style: root_st }) { mut v =>
+        v.col("root", ui.Box { gap: 10.0, h: .Fill, style: root_st }) { mut v =>
             if s.setup {
                 draw_setup(mut v, p)
             } else if compact(v) {
@@ -340,29 +333,26 @@ pub fn draw(s: Model, mut v: ui.View<Msg>) {
 }
 
 priv fn draw_setup(mut v: ui.View<Msg>, p: serumui.Palette) {
-    serumui.components.card(mut v, "setup", "Welcome ", "First launch ", p) { mut v =>
-        let body = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: .Some(p.text) })
+    v.col("setup", ui.Box { w: .Fill, h: .Hug, gap: 14.0, pad: ui.Insets.all(8.0) }) { mut v =>
+        let title = v.style(ui.Style { font: ui.Font.sized(28.0, ui.FACE_SEMIBOLD), color: .Some(p.text) })
+        v.text("setup-title", "Blood Money ", title)
+        let body = v.style(ui.Style { font: ui.Font.sized(14.0, ui.FACE_REGULAR), color: .Some(p.muted) })
         v.text("setup-copy", "Start with an empty ledger, or load the sample to explore the screens. ", body)
-        serumui.components.button(mut v, "start-clean", "Start clean ", serumui.components.ButtonSpec { kind: .Primary, size: .Md, fill: true }, p, .StartClean)
-        serumui.components.button(mut v, "load-sample", "Load sample ", serumui.components.ButtonSpec { kind: .Secondary, size: .Md, fill: true }, p, .LoadSample)
+        v.row("setup-actions", ui.Box { h: .Hug, gap: 10.0, align: .Center }) { mut v =>
+            draw_strong_action(mut v, "start-clean", "Start clean ", p, .StartClean)
+            draw_quiet_action(mut v, "load-sample", "Load sample ", p, .LoadSample)
+        }
     }
 }
 
 priv fn draw_live_studio(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
     let side_w: f32 = if s.sidebar_open { 188.0 } else { 64.0 }
-    let shell_st = v.style(ui.Style {
-        bg: .Some(p.surface)
-        border: .Some(p.border)
-        border_w: p.border_w
-        radius: 12.0
-        clip_children: true
-    })
-    v.row("studio", ui.Box { w: .Fill, h: .Fill, style: shell_st }) { mut v =>
+    v.row("studio", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         draw_live_studio_rail(s, mut v, p, side_w)
-        v.col("studio-main", ui.Box { w: .Fill, h: .Fill, gap: 14.0, pad: ui.Insets.all(16.0) }) { mut v =>
+        v.col("studio-main", ui.Box { w: .Fill, h: .Fill, gap: 12.0, pad: ui.Insets.xy(18.0, 8.0) }) { mut v =>
             draw_live_studio_header(s, mut v, p)
             draw_notices(s, mut v, p)
-            v.scroll("studio-body-${s.tab}", ui.Box { h: .Fill, gap: 14.0 }) { mut v =>
+            v.scroll("studio-body-${s.tab}", ui.Box { h: .Fill, gap: 18.0 }) { mut v =>
                 match s.tab {
                     1 => draw_ledger(s, mut v, p)
                     2 => draw_accounts(s, mut v, p)
@@ -377,27 +367,19 @@ priv fn draw_live_studio(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
 priv fn draw_live_studio_rail(s: Model, mut v: ui.View<Msg>, p: serumui.Palette, side_w: f32) {
     let rail_st = v.style(ui.Style {
         bg: .Some(p.sunken)
-        border: .Some(p.border)
-        border_w: 1.0
-        pad: ui.Insets.all(10.0)
+        pad: ui.Insets.xy(8.0, 6.0)
     })
-    v.col("rail", ui.Box { w: .Fixed { pt: side_w }, h: .Fill, gap: 6.0, style: rail_st }) { mut v =>
+    v.col("rail", ui.Box { w: .Fixed { pt: side_w }, h: .Fill, gap: 4.0, style: rail_st }) { mut v =>
         v.row("rail-head", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
-            if s.sidebar_open {
-                let brand_st = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD), color: .Some(p.text) })
-                v.text("rail-brand", "Blood Money ", brand_st)
-                v.space()
-            }
             draw_sidebar_toggle(s, mut v, p)
+            if s.sidebar_open {
+                let brand_st = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_MEDIUM), color: .Some(p.muted) })
+                v.text("rail-brand", "Blood Money ", brand_st)
+            }
         }
         let labels = ["Overview ", "Ledger ", "Accounts ", "Notes "]
         for i in 0..4 {
-            let selected = s.tab == i
-            serumui.components.button(
-                mut v, "rail-${i}", if s.sidebar_open { labels[i] } else { "${i + 1} " },
-                serumui.components.ButtonSpec { kind: if selected { .Primary } else { .Ghost }, size: .Sm, fill: true },
-                p, .Tab { ix: i }
-            )
+            draw_rail_item(mut v, "rail-${i}", if s.sidebar_open { labels[i] } else { "${i + 1} " }, s.tab == i, p, .Tab { ix: i })
         }
     }
 }
@@ -429,75 +411,48 @@ priv fn draw_sidebar_toggle(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
 }
 
 priv fn draw_live_studio_header(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
-    v.row("studio-head", ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
+    v.row("studio-head", ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center }) { mut v =>
         v.col("studio-titles", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
-            let title_st = v.style(ui.Style { font: ui.Font.sized(20.0, ui.FACE_SEMIBOLD), color: .Some(p.text) })
+            let title_st = v.style(ui.Style { font: ui.Font.sized(18.0, ui.FACE_SEMIBOLD), color: .Some(p.text) })
             v.text("studio-title", tab_title(s.tab), title_st)
-            let sub_st = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(p.muted) })
+            let sub_st = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(p.faint) })
             v.text("studio-sub", pad(month_title(s.today, s.today)), sub_st)
         }
         if s.sample {
-            serumui.components.status_dot(mut v, "studio-live", "Sample ", .Warn, p)
-        } else {
-            serumui.components.status_dot(mut v, "studio-live", "Live ", .Ok, p)
+            let sample_st = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_MEDIUM), color: .Some(p.warn) })
+            v.text("studio-live", "Sample ", sample_st)
+            draw_quiet_action(mut v, "sample-clean", "Start clean ", p, .StartClean)
         }
-        serumui.components.badge(mut v, "studio-worth", pad(format_cents(net_worth(s.ledger))), .Ok, p)
-        serumui.components.button(mut v, "studio-add", "Add entry ", serumui.components.ButtonSpec { kind: .Primary, size: .Md }, p, .OpenEntryDialog)
-        serumui.components.button(mut v, "studio-acct", "Add account ", serumui.components.ButtonSpec { kind: .Secondary, size: .Md }, p, .OpenAccountDialog)
-    }
-    if s.sample {
-        v.row("sample-row", ui.Box { h: .Hug, gap: 8.0, align: .Center }) { mut v =>
-            serumui.components.badge(mut v, "sample", "Sample ledger ", .Warn, p)
-            serumui.components.button(mut v, "sample-clean", "Start clean ", serumui.components.ButtonSpec { kind: .Ghost, size: .Sm }, p, .StartClean)
-        }
+        draw_quiet_action(mut v, "studio-acct", "Add account ", p, .OpenAccountDialog)
+        draw_quiet_action(mut v, "studio-add", "Add entry ", p, .OpenEntryDialog)
     }
 }
 
 priv fn draw_live_desk(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
-    if phone(v) {
-        let brand_st = v.style(ui.Style { font: ui.Font.sized(16.0, ui.FACE_SEMIBOLD), color: .Some(p.text) })
+    v.row("desk-head", ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
+        let brand_st = v.style(ui.Style { font: ui.Font.sized(15.0, ui.FACE_MEDIUM), color: .Some(p.muted) })
         v.text("desk-brand", "Blood Money ", brand_st)
-    } else {
-        let width = live_nav_width(v)
-        serumui.components.spotlight_navbar(
-            mut v, "desk-nav", "Blood Money ", ["Overview ", "Ledger ", "Accounts ", "Notes "],
-            s.tab, width, p, { i => Msg.Tab { ix: i } }
-        )
+        v.space()
+        if s.sample {
+            let sample_st = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_MEDIUM), color: .Some(p.warn) })
+            v.text("desk-live", "Sample ", sample_st)
+        }
+        draw_quiet_action(mut v, "desk-add", "Add entry ", p, .OpenEntryDialog)
     }
-    if phone(v) {
-        v.row("desk-status", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+    if s.sample || !phone(v) {
+        v.row("desk-sub", ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
             if s.sample {
-                serumui.components.status_dot(mut v, "desk-live", "Sample ", .Warn, p)
-            } else {
-                serumui.components.status_dot(mut v, "desk-live", "Live ", .Ok, p)
+                draw_quiet_action(mut v, "sample-clean", "Start clean ", p, .StartClean)
             }
-            serumui.components.badge(mut v, "desk-worth", pad(format_cents(net_worth(s.ledger))), .Ok, p)
-        }
-        v.row("desk-tools", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
-            serumui.components.button(mut v, "desk-add", "Add entry ", serumui.components.ButtonSpec { kind: .Primary, size: .Md, fill: true }, p, .OpenEntryDialog)
-            serumui.components.button(mut v, "desk-acct", "Add account ", serumui.components.ButtonSpec { kind: .Secondary, size: .Md, fill: true }, p, .OpenAccountDialog)
-        }
-    } else {
-        v.row("desk-tools", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
-            if s.sample {
-                serumui.components.status_dot(mut v, "desk-live", "Sample ", .Warn, p)
-            } else {
-                serumui.components.status_dot(mut v, "desk-live", "Live ", .Ok, p)
-            }
-            serumui.components.badge(mut v, "desk-worth", pad(format_cents(net_worth(s.ledger))), .Ok, p)
             v.space()
-            serumui.components.button(mut v, "desk-add", "Add entry ", serumui.components.ButtonSpec { kind: .Primary, size: .Md }, p, .OpenEntryDialog)
-            serumui.components.button(mut v, "desk-acct", "Add account ", serumui.components.ButtonSpec { kind: .Secondary, size: .Md }, p, .OpenAccountDialog)
+            draw_quiet_action(mut v, "desk-acct", "Add account ", p, .OpenAccountDialog)
         }
     }
-    if s.sample {
-        v.row("sample-row", ui.Box { h: .Hug, gap: 8.0, align: .Center }) { mut v =>
-            serumui.components.badge(mut v, "sample", "Sample ledger ", .Warn, p)
-            serumui.components.button(mut v, "sample-clean", "Start clean ", serumui.components.ButtonSpec { kind: .Ghost, size: .Sm }, p, .StartClean)
-        }
+    if !phone(v) {
+        draw_desk_tabs(s, mut v, p)
     }
     draw_notices(s, mut v, p)
-    v.scroll("desk-body-${s.tab}", ui.Box { h: .Fill, gap: 14.0 }) { mut v =>
+    v.scroll("desk-body-${s.tab}", ui.Box { h: .Fill, gap: 18.0 }) { mut v =>
         match s.tab {
             1 => draw_ledger(s, mut v, p)
             2 => draw_accounts(s, mut v, p)
@@ -505,19 +460,38 @@ priv fn draw_live_desk(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
             _ => draw_live_desk_overview(s, mut v, p)
         }
     }
-    v.row("desk-dock", ui.Box { w: .Fill, h: .Hug, justify: .Center }) { mut v =>
-        serumui.components.floating_dock(
-            mut v, "desk-dock-bar", ["Overview ", "Ledger ", "Accounts ", "Notes "],
-            s.tab, p, { i => Msg.Tab { ix: i } }
-        )
+    v.row("desk-dock", ui.Box { w: .Fill, h: .Hug, gap: 4.0, align: .Center }) { mut v =>
+        let labels = ["Overview ", "Ledger ", "Accounts ", "Notes "]
+        for i in 0..4 {
+            draw_rail_item(mut v, "desk-tab-${i}", labels[i], s.tab == i, p, .Tab { ix: i })
+        }
+    }
+}
+
+priv fn draw_desk_tabs(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
+    v.row("desk-nav", ui.Box { w: .Fill, h: .Hug, gap: 4.0, align: .Center }) { mut v =>
+        let labels = ["Overview ", "Ledger ", "Accounts ", "Notes "]
+        for i in 0..4 {
+            draw_rail_item(mut v, "desk-nav-${i}", labels[i], s.tab == i, p, .Tab { ix: i })
+        }
     }
 }
 
 priv fn draw_notices(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
     if !s.error.is_empty() {
-        serumui.components.toast(mut v, "notice", "Could not save ", pad(s.error), .Danger, p, .DismissNotice, "Dismiss ")
+        v.row("notice", ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
+            let st = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: .Some(p.danger) })
+            v.text("copy", pad(s.error), st)
+            v.space()
+            draw_quiet_action(mut v, "dismiss", "Dismiss ", p, .DismissNotice)
+        }
     } else if !s.status.is_empty() {
-        serumui.components.toast(mut v, "notice", pad(s.status), "", .Ok, p, .DismissNotice, "Dismiss ")
+        v.row("notice", ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
+            let st = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: .Some(p.muted) })
+            v.text("copy", pad(s.status), st)
+            v.space()
+            draw_quiet_action(mut v, "dismiss", "Dismiss ", p, .DismissNotice)
+        }
     }
 }
 
@@ -531,219 +505,195 @@ priv fn tab_title(tab: u64) -> str {
 }
 
 priv fn draw_live_studio_overview(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
-    let month = month_prefix(s.today)
-    let spend = month_spend(s.ledger, month)
-    let income = month_income(s.ledger, month)
-    let left = income - spend
-    v.row("studio-kpis-a", ui.Box { w: .Fill, h: .Hug, gap: 10.0 }) { mut v =>
-        serumui.components.stat_card(mut v, "s-worth", "Net worth ", pad(format_cents(net_worth(s.ledger))), "All accounts ", true, p)
-        serumui.components.stat_card(mut v, "s-income", "Income ", pad(format_cents(income)), pad(month), true, p)
-    }
-    v.row("studio-kpis-b", ui.Box { w: .Fill, h: .Hug, gap: 10.0 }) { mut v =>
-        serumui.components.stat_card(mut v, "s-spend", "Spending ", pad(format_cents(spend)), pad(month), spend == 0, p)
-        serumui.components.stat_card(mut v, "s-left", "Left after spending ", pad(format_cents(left)), if left >= 0 { "On track " } else { "Overspent " }, left >= 0, p)
-    }
-    let spend_ratio = spend_ratio(income, spend)
-    serumui.components.card(mut v, "s-month", "This month ", "Spending against income ", p) { mut v =>
-        serumui.components.progress_bar(mut v, "s-bar", spend_ratio, "Spending vs income ", p)
-        serumui.components.sparkline(mut v, "s-spark", daily_spend(s.ledger, s.today), 420.0, 42.0, p)
-    }
+    draw_month_hero(s, mut v, p)
     draw_category_card(s, mut v, p)
     draw_account_summary(s, mut v, p)
-    serumui.components.card(mut v, "s-recent", "Recent entries ", "Newest first ", p) { mut v =>
-        serumui.components.data_table(
-            mut v, "s-recent-table", ["Date ", "Payee ", "Amount "], live_ledger_rows(s.ledger), s.selected_row, p,
-            { i => Msg.PickRow { ix: i } }
-        )
-    }
 }
 
 priv fn draw_live_desk_overview(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
+    draw_month_hero(s, mut v, p)
+    draw_category_card(s, mut v, p)
+    draw_account_summary(s, mut v, p)
+}
+
+priv fn draw_month_hero(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
     let month = month_prefix(s.today)
     let spend = month_spend(s.ledger, month)
     let income = month_income(s.ledger, month)
     let left = income - spend
-    serumui.components.bento_grid(
-        mut v, "desk-bento",
-        ["Net worth ", "Income ", "Spending ", "Left after spending "],
-        [
-            pad(format_cents(net_worth(s.ledger))),
-            "${format_cents(income)} this month ",
-            "${format_cents(spend)} this month ",
-            "${format_cents(left)} ${if left >= 0 { "on track" } else { "overspent" }} "
-        ],
-        [true, false, false, left >= 0],
-        p, { _i => Msg.Tab { ix: 0 } }
-    )
-    v.col("desk-split", ui.Box { w: .Fill, h: .Hug, gap: 12.0 }) { mut v =>
-        draw_category_card(s, mut v, p)
-        draw_account_summary(s, mut v, p)
-    }
-}
-
-priv fn spend_ratio(income: i64, spend: i64) -> f32 {
-    if income <= 0 {
-        if spend > 0 { 1.0 } else { 0.0 }
-    } else {
-        let ratio = spend.to_f32() / income.to_f32()
-        if ratio > 1.0 { 1.0 } else { ratio }
-    }
-}
-
-priv fn daily_spend(ledger: Ledger, today: str) -> Vec<f32> {
-    let d = parse_iso(today, today)
-    let n = std.time.days_in_month(d.year, d.month).to_u64()
-    let vals: Vec<f32> = []
-    let month = month_prefix(today)
-    for day in 1..=n {
-        let iso = iso_from_day(month_start(today), day, today)
-        let cents = 0
-        for e in ledger.entries {
-            if e.voided || !(e.kind is .Spend) { continue }
-            if e.occurred_on == iso && e.occurred_on.starts_with(month) {
-                cents += e.amount_cents
-            }
+    v.col("month-hero", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+        let kicker = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_MEDIUM), color: .Some(p.muted) })
+        v.text("left-lab", "Left this month ", kicker)
+        let hero = v.style(ui.Style {
+            font: ui.Font.sized(44.0, ui.FACE_TABULAR_MONO)
+            color: .Some(if left >= 0 { p.text } else { p.danger })
+        })
+        v.text("left-amt", pad(format_cents(left)), hero)
+        v.row("month-pair", ui.Box { w: .Fill, h: .Hug, gap: 28.0, align: .Center }) { mut v =>
+            draw_pair_metric(mut v, "income", "Income ", pad(format_cents(income)), p.ok, p)
+            draw_pair_metric(mut v, "spend", "Spending ", pad(format_cents(spend)), p.danger, p)
         }
-        vals.push(cents.to_f32())
+        let worth = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: .Some(p.faint) })
+        v.text("worth-line", "Net worth ${format_cents(net_worth(s.ledger))} ", worth)
     }
-    if vals.is_empty() { vals.push(0.0) }
-    vals
+}
+
+priv fn draw_pair_metric(mut v: ui.View<Msg>, key: str, label: str, amount: str, tone: ui.Color, p: serumui.Palette) {
+    v.col(key, ui.Box { w: .Hug, h: .Hug, gap: 2.0 }) { mut v =>
+        let lab = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_MEDIUM), color: .Some(p.muted) })
+        v.text("lab", label, lab)
+        let amt = v.style(ui.Style { font: ui.Font.sized(18.0, ui.FACE_TABULAR_MONO), color: .Some(tone) })
+        v.text("amt", amount, amt)
+    }
 }
 
 priv fn draw_category_card(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
     let month = month_prefix(s.today)
-    serumui.components.card(mut v, "cats", "Spending by category ", "This month ", p) { mut v =>
+    v.col("cats", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+        section_label(mut v, "cats-h", "Spending ", p)
         let rows = category_spend(s.ledger, month)
         if rows.is_empty() {
-            serumui.components.empty_state(mut v, "no-spend", "No spending yet ", "Add a purchase to see where the month is going. ", p, .OpenEntryDialog, "Add entry ")
+            draw_empty_line(mut v, "no-spend", "No spending yet. ", p, .OpenEntryDialog, "Add entry ")
         } else {
             for i in 0..rows.len() {
-                v.row_ix(i, ui.Box { h: .Hug, gap: 8.0, align: .Center }) { mut v =>
-                    metric_label(mut v, "name", pad(rows[i].0), p)
-                    metric_value(mut v, "amt", pad(format_cents(rows[i].1)), p)
-                }
+                draw_amount_row(mut v, "cat-${i}", pad(rows[i].0), pad(format_cents(rows[i].1)), p.danger, p)
             }
         }
     }
 }
 
 priv fn draw_account_summary(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
-    serumui.components.card(mut v, "accts", "Accounts ", "Balances ", p) { mut v =>
+    v.col("accts", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+        section_label(mut v, "accts-h", "Accounts ", p)
         if s.ledger.accounts.is_empty() {
-            serumui.components.empty_state(mut v, "no-acct", "No accounts yet ", "Add checking, petty cash, gift cards, or investments to start tracking. ", p, .OpenAccountDialog, "Add account ")
+            draw_empty_line(mut v, "no-acct", "No accounts yet. ", p, .OpenAccountDialog, "Add account ")
         } else {
             for i in 0..s.ledger.accounts.len() {
                 let a = s.ledger.accounts[i].clone()
-                v.row_ix(i, ui.Box { h: .Hug, gap: 8.0, align: .Center }) { mut v =>
-                    metric_label(mut v, "name", pad(a.name), p)
-                    metric_value(mut v, "amt", pad(format_cents(account_balance(s.ledger, a.id))), p)
-                }
+                draw_amount_row(mut v, "acct-sum-${i}", pad(a.name), pad(format_cents(account_balance(s.ledger, a.id))), p.text, p)
             }
         }
     }
-}
-
-priv fn live_ledger_rows(ledger: Ledger) -> Vec<Vec<str>> {
-    let rows: Vec<Vec<str>> = []
-    let i = ledger.entries.len()
-    while i > 0 {
-        i -= 1
-        let e = ledger.entries[i].clone()
-        let payee = if e.voided { "${e.payee} (voided)" } else { e.payee.clone() }
-        let status = if e.voided { "Voided" } else { status_label(e.status) }
-        rows.push([pad(e.occurred_on), pad(payee), pad(signed_amount(e)), pad(status)])
-    }
-    rows
-}
-
-priv fn live_account_rows(ledger: Ledger) -> Vec<Vec<str>> {
-    let rows: Vec<Vec<str>> = []
-    for i in 0..ledger.accounts.len() {
-        let a = ledger.accounts[i].clone()
-        rows.push([pad(a.name), pad(kind_label(a.kind)), pad(format_cents(account_balance(ledger, a.id)))])
-    }
-    rows
-}
-
-priv fn selected_entry(s: Model) -> Option<Entry> {
-    if s.ledger.entries.is_empty() { return .None }
-    let n = s.ledger.entries.len()
-    let ix = if s.selected_row >= n { 0 } else { s.selected_row }
-    .Some(s.ledger.entries[n - 1 - ix].clone())
-}
-
-priv fn selected_account(s: Model) -> Option<Account> {
-    if s.ledger.accounts.is_empty() { return .None }
-    let n = s.ledger.accounts.len()
-    let ix = if s.selected_row >= n { 0 } else { s.selected_row }
-    .Some(s.ledger.accounts[ix].clone())
 }
 
 priv fn draw_ledger(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
-    v.row("ledger-bar", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
-        let title_st = v.style(ui.Style { font: ui.Font.sized(16.0, ui.FACE_SEMIBOLD), color: .Some(p.text) })
-        v.text("ledger-h", "All entries ", title_st)
-        v.space()
-        serumui.components.button(mut v, "ledger-add", "Add entry ", serumui.components.ButtonSpec { kind: .Primary, size: .Sm }, p, .OpenEntryDialog)
-    }
     if s.ledger.accounts.is_empty() {
-        serumui.components.empty_state(mut v, "need-acct", "Add an account first ", "Entries need a checking, petty cash, savings, credit, gift card, digital cash, or investment account. ", p, .OpenAccountDialog, "Add account ")
+        draw_empty_line(mut v, "need-acct", "Add an account first. ", p, .OpenAccountDialog, "Add account ")
         return
     }
     if s.ledger.entries.is_empty() {
-        serumui.components.empty_state(mut v, "empty-ledger", "No entries yet ", "Record a paycheck, a bill, or a transfer between accounts. ", p, .OpenEntryDialog, "Add entry ")
+        draw_empty_line(mut v, "empty-ledger", "No entries yet. ", p, .OpenEntryDialog, "Add entry ")
         return
     }
-    serumui.components.data_table(
-        mut v, "ledger-table", ["Date ", "Payee ", "Amount ", "Status "], live_ledger_rows(s.ledger), s.selected_row, p,
-        { i => Msg.PickRow { ix: i } }
-    )
-    if selected_entry(s) is .Some(e) {
-        serumui.components.card(mut v, "entry-detail", pad(e.payee), entry_detail(s.ledger, e), p) { mut v =>
-            v.row("meta", ui.Box { h: .Hug, gap: 8.0, align: .Center }) { mut v =>
-                serumui.components.badge(mut v, "kind", pad(entry_label(e.kind)), entry_tone(e.kind), p)
-                serumui.components.badge(mut v, "status", pad(if e.voided { "Voided" } else { status_label(e.status) }), if e.voided { .Neutral } else if e.status is .Pending { .Warn } else { .Ok }, p)
-                metric_value(mut v, "amt", pad(signed_amount(e)), p)
-            }
-            if e.voided {
-                serumui.components.badge(mut v, "voided", "Voided ", .Neutral, p)
-            } else {
-                v.row("entry-actions", ui.Box { h: .Hug, gap: 8.0, align: .Center }) { mut v =>
-                    serumui.components.button(mut v, "edit", "Edit ", serumui.components.ButtonSpec { kind: .Secondary, size: .Sm }, p, .EditEntry { id: e.id })
-                    if e.status is .Pending {
-                        serumui.components.button(mut v, "posted", "Mark posted ", serumui.components.ButtonSpec { kind: .Secondary, size: .Sm }, p, .MarkPosted { id: e.id })
-                    } else {
-                        serumui.components.button(mut v, "pending", "Mark pending ", serumui.components.ButtonSpec { kind: .Secondary, size: .Sm }, p, .MarkPending { id: e.id })
+    v.col("ledger-list", ui.Box { w: .Fill, h: .Hug, gap: 0.0 }) { mut v =>
+        let n = s.ledger.entries.len()
+        for i in 0..n {
+            let e = s.ledger.entries[n - 1 - i].clone()
+            draw_ledger_row(s, mut v, e, i, p)
+        }
+    }
+}
+
+priv fn draw_ledger_row(s: Model, mut v: ui.View<Msg>, e: Entry, ix: u64, p: serumui.Palette) {
+    let selected = s.selected_row == ix
+    let pending = !e.voided && e.status is .Pending
+    let row_st = v.style(ui.Style {
+        bg: .Some(if selected { p.selected } else { ui.Color.clear() })
+        radius: 8.0
+        pad: ui.Insets.xy(8.0, 8.0)
+    })
+    v.col("ledger-row-${ix}", ui.Box { w: .Fill, h: .Hug, gap: 6.0, style: row_st }) { mut v =>
+        v.row("body", ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
+            v.col("copy", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+                v.row("payee-line", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                    let payee_st = v.style(ui.Style {
+                        font: ui.Font.sized(15.0, ui.FACE_MEDIUM)
+                        color: .Some(if e.voided { p.faint } else { p.text })
+                    })
+                    v.text("payee", pad(e.payee), payee_st)
+                    if pending {
+                        let pend = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_MEDIUM), color: .Some(p.warn) })
+                        v.text("pending", "Pending ", pend)
+                    } else if e.voided {
+                        let voided = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(p.faint) })
+                        v.text("voided", "Voided ", voided)
                     }
-                    serumui.components.confirm_button(mut v, "void", "Void ", s.void_armed == e.id, p, .ArmVoid { id: e.id }, .Void { id: e.id })
                 }
+                let meta = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(p.muted) })
+                v.text("meta", ledger_meta(s.ledger, e), meta)
+            }
+            let amt = v.style(ui.Style {
+                font: ui.Font.sized(16.0, ui.FACE_TABULAR_MONO)
+                color: .Some(entry_amount_color(e, p))
+            })
+            v.text("amt", pad(signed_amount(e)), amt)
+        }
+        v.on_click(.PickRow { ix })
+        if selected && !e.voided {
+            v.row("entry-actions", ui.Box { h: .Hug, gap: 12.0, align: .Center }) { mut v =>
+                draw_quiet_action(mut v, "edit", "Edit ", p, .EditEntry { id: e.id })
+                if e.status is .Pending {
+                    draw_quiet_action(mut v, "posted", "Mark posted ", p, .MarkPosted { id: e.id })
+                } else {
+                    draw_quiet_action(mut v, "pending", "Mark pending ", p, .MarkPending { id: e.id })
+                }
+                serumui.components.confirm_button(mut v, "void", "Void ", s.void_armed == e.id, p, .ArmVoid { id: e.id }, .Void { id: e.id })
             }
         }
+    }
+}
+
+priv fn ledger_meta(ledger: Ledger, e: Entry) -> str {
+    let date = e.occurred_on.clone()
+    match e.kind {
+        .Transfer => "${date} · ${account_name(ledger, e.account_id)} to ${account_name(ledger, e.to_account_id)} "
+        .Spend => "${date} · ${if e.category.is_empty() { "Spend" } else { e.category }} "
+        .Income => "${date} · ${if e.category.is_empty() { "Income" } else { e.category }} "
+    }
+}
+
+priv fn entry_amount_color(e: Entry, p: serumui.Palette) -> ui.Color {
+    if e.voided { return p.faint }
+    match e.kind {
+        .Spend => p.danger
+        .Income => p.ok
+        .Transfer => p.text
     }
 }
 
 priv fn draw_accounts(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
     v.row("acct-bar", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
-        let title_st = v.style(ui.Style { font: ui.Font.sized(16.0, ui.FACE_SEMIBOLD), color: .Some(p.text) })
-        v.text("acct-h", "Accounts ", title_st)
         v.space()
-        serumui.components.button(mut v, "acct-add", "Add account ", serumui.components.ButtonSpec { kind: .Primary, size: .Sm }, p, .OpenAccountDialog)
+        draw_quiet_action(mut v, "acct-add", "Add account ", p, .OpenAccountDialog)
     }
     if s.ledger.accounts.is_empty() {
-        serumui.components.empty_state(mut v, "empty-acct", "No accounts yet ", "Create the first account, then record spending against it. ", p, .OpenAccountDialog, "Add account ")
+        draw_empty_line(mut v, "empty-acct", "No accounts yet. ", p, .OpenAccountDialog, "Add account ")
         return
     }
-    serumui.components.data_table(
-        mut v, "acct-table", ["Name ", "Kind ", "Value "], live_account_rows(s.ledger), s.selected_row, p,
-        { i => Msg.PickRow { ix: i } }
-    )
-    if selected_account(s) is .Some(a) {
-        let value_label = if is_investment(a.kind) { "Market value " } else if is_credit(a.kind) { "Debt " } else { "Balance " }
-        serumui.components.card(mut v, "acct-detail", pad(a.name), value_label, p) { mut v =>
-            serumui.components.badge(mut v, "kind", pad(kind_label(a.kind)), if is_investment(a.kind) { .Accent } else { .Neutral }, p)
-            metric_value(mut v, "bal", pad(format_cents(account_balance(s.ledger, a.id))), p)
-            if is_investment(a.kind) {
-                serumui.components.button(mut v, "pick-mkt", "Update value ", serumui.components.ButtonSpec { kind: .Secondary, size: .Sm }, p, .PickInvestment { id: a.id })
+    v.col("acct-list", ui.Box { w: .Fill, h: .Hug, gap: 0.0 }) { mut v =>
+        for i in 0..s.ledger.accounts.len() {
+            let a = s.ledger.accounts[i].clone()
+            let selected = s.selected_row == i
+            let row_st = v.style(ui.Style {
+                bg: .Some(if selected { p.selected } else { ui.Color.clear() })
+                radius: 8.0
+                pad: ui.Insets.xy(8.0, 8.0)
+            })
+            v.col("acct-row-${i}", ui.Box { w: .Fill, h: .Hug, gap: 6.0, style: row_st }) { mut v =>
+                v.row("body", ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
+                    v.col("copy", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+                        let name_st = v.style(ui.Style { font: ui.Font.sized(15.0, ui.FACE_MEDIUM), color: .Some(p.text) })
+                        v.text("name", pad(a.name), name_st)
+                        let kind_st = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(p.muted) })
+                        v.text("kind", pad(kind_label(a.kind)), kind_st)
+                    }
+                    let amt = v.style(ui.Style { font: ui.Font.sized(16.0, ui.FACE_TABULAR_MONO), color: .Some(p.text) })
+                    v.text("amt", pad(format_cents(account_balance(s.ledger, a.id))), amt)
+                }
+                v.on_click(.PickRow { ix: i })
+                if selected && is_investment(a.kind) {
+                    draw_quiet_action(mut v, "pick-mkt", "Update value ", p, .PickInvestment { id: a.id })
+                }
             }
         }
     }
@@ -752,68 +702,70 @@ priv fn draw_accounts(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
 priv fn draw_account_dialog(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
     let opening_label = if is_investment(kind_from_ix(s.account_kind_ix)) { "Market value " } else if is_credit(kind_from_ix(s.account_kind_ix)) { "Opening debt " } else { "Opening balance " }
     serumui.components.sheet(mut v, "acct-sheet", "Add account ", p, { mut v =>
-        let hint = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(p.muted) })
-        v.text("acct-hint", "Checking, savings, petty cash, credit, gift card, digital cash, or investment. ", hint)
         if !s.error.is_empty() {
             let err = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_MEDIUM), color: .Some(p.danger) })
             v.text("acct-error", pad(s.error), err)
         }
-        labeled_field(mut v, "acct-name", "Name ", s.new_account_name, p, { move value => Msg.NewAccountName { value } })
+        labeled_field(mut v, "acct-name", "Name ", "Account name ", p, s.new_account_name, { move value => Msg.NewAccountName { value } })
         section_label(mut v, "kind-lab", "Kind ", p)
-        serumui.components.highlight_grid(
-            mut v, "kinds",
-            ["Checking ", "Savings ", "Petty cash ", "Credit ", "Gift card ", "Digital cash ", "Investment "],
-            s.account_kind_ix, p, { i => Msg.AccountKind { ix: i } }
-        )
+        v.row("kinds", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+            let kinds = ["Checking ", "Savings ", "Petty cash ", "Credit ", "Gift card ", "Digital cash ", "Investment "]
+            for i in 0..kinds.len() {
+                draw_chip(mut v, "kind-${i}", kinds[i], s.account_kind_ix == i, p, .AccountKind { ix: i })
+            }
+        }
         draw_pad(mut v, "opening", opening_label, s.opening, p, .Opening)
-        serumui.components.button(mut v, "save-acct", "Add account ", serumui.components.ButtonSpec { kind: .Primary, size: .Md, fill: true }, p, .SaveAccount)
-        serumui.components.button(mut v, "cancel-acct", "Cancel ", serumui.components.ButtonSpec { kind: .Ghost, size: .Md, fill: true }, p, .CloseAccountDialog)
+        v.row("acct-actions", ui.Box { h: .Hug, gap: 12.0, align: .Center }) { mut v =>
+            draw_strong_action(mut v, "save-acct", "Add account ", p, .SaveAccount)
+            draw_quiet_action(mut v, "cancel-acct", "Cancel ", p, .CloseAccountDialog)
+        }
     }, .CloseAccountDialog)
-}
-
-priv fn entry_tone(kind: EntryKind) -> serumui.components.BadgeTone {
-    match kind {
-        .Spend => .Danger
-        .Income => .Ok
-        .Transfer => .Link
-    }
 }
 
 priv fn draw_entry_dialog(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
     let title = if s.edit_id != 0 { "Edit entry " } else { "Add entry " }
-    let save_label = if s.edit_id != 0 { "Save correction " } else { "Add entry " }
+    let save_label = if s.edit_id != 0 { "Save correction " } else { "Save " }
     serumui.components.sheet(mut v, "entry-sheet", title, p, { mut v =>
         if !s.error.is_empty() {
             let err = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_MEDIUM), color: .Some(p.danger) })
             v.text("entry-error", pad(s.error), err)
         }
         if s.ledger.accounts.is_empty() {
-            let hint = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(p.muted) })
-            v.text("need-acct-hint", "Entries need a checking, petty cash, savings, credit, gift card, digital cash, or investment account. ", hint)
-            v.row("entry-empty-actions", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
-                serumui.components.button(mut v, "need-acct", "Add account ", serumui.components.ButtonSpec { kind: .Primary, size: .Md, fill: true }, p, .OpenAccountDialog)
-                serumui.components.button(mut v, "cancel-entry", "Cancel ", serumui.components.ButtonSpec { kind: .Ghost, size: .Md, fill: true }, p, .CloseEntryDialog)
+            let hint = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: .Some(p.muted) })
+            v.text("need-acct-hint", "Add an account before recording an entry. ", hint)
+            v.row("entry-empty-actions", ui.Box { h: .Hug, gap: 12.0, align: .Center }) { mut v =>
+                draw_strong_action(mut v, "need-acct", "Add account ", p, .OpenAccountDialog)
+                draw_quiet_action(mut v, "cancel-entry", "Cancel ", p, .CloseEntryDialog)
             }
         } else {
-            serumui.components.tabs(mut v, "kind", ["Spend ", "Income ", "Transfer "], s.kind_ix, 280.0, p, { i => Msg.Kind { ix: i } })
-            serumui.components.tabs(mut v, "status", ["Posted ", "Pending "], s.status_ix, 200.0, p, { i => Msg.Status { ix: i } })
-            draw_amount_field(s, mut v, p)
-            labeled_field(mut v, "payee", "Payee ", s.payee, p, { move value => Msg.Payee { value } })
-            if !(entry_from_ix(s.kind_ix) is .Transfer) {
-                labeled_field(mut v, "category", "Category ", s.category, p, { move value => Msg.Category { value } })
+            v.row("kind-status", ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
+                draw_chip(mut v, "kind-0", "Spend ", s.kind_ix == 0, p, .Kind { ix: 0 })
+                draw_chip(mut v, "kind-1", "Income ", s.kind_ix == 1, p, .Kind { ix: 1 })
+                draw_chip(mut v, "kind-2", "Transfer ", s.kind_ix == 2, p, .Kind { ix: 2 })
+                v.space()
+                draw_chip(mut v, "status-0", "Posted ", s.status_ix == 0, p, .Status { ix: 0 })
+                draw_chip(mut v, "status-1", "Pending ", s.status_ix == 1, p, .Status { ix: 1 })
             }
-            section_label(mut v, "from", if entry_from_ix(s.kind_ix) is .Transfer { "From " } else { "Account " }, p)
+            draw_amount_field(s, mut v, p)
+            v.row("entry-actions", ui.Box { h: .Hug, gap: 12.0, align: .Center }) { mut v =>
+                draw_strong_action(mut v, "save-entry", save_label, p, .SaveEntry)
+                draw_quiet_action(mut v, "cancel-entry", "Cancel ", p, .CloseEntryDialog)
+            }
+            if s.amount_open {
+                bind_pad_on_keys(mut v, .Amount)
+                bind_pad_keys(mut v, .Amount)
+                draw_amount_pad(mut v, p)
+            }
+            labeled_field(mut v, "payee", "Payee ", "Name ", p, s.payee, { move value => Msg.Payee { value } })
+            if !(entry_from_ix(s.kind_ix) is .Transfer) {
+                labeled_field(mut v, "category", "Category ", "Optional ", p, s.category, { move value => Msg.Category { value } })
+            }
             draw_account_dropdown(s, mut v, p, false)
             if entry_from_ix(s.kind_ix) is .Transfer {
-                section_label(mut v, "to", "To ", p)
                 draw_account_dropdown(s, mut v, p, true)
             }
             draw_live_date_picker(s, mut v, p)
-            labeled_field(mut v, "note", "Note ", s.note, p, { move value => Msg.Note { value } })
-            v.row("entry-actions", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
-                serumui.components.button(mut v, "save-entry", save_label, serumui.components.ButtonSpec { kind: .Primary, size: .Md, fill: true }, p, .SaveEntry)
-                serumui.components.button(mut v, "cancel-entry", "Cancel ", serumui.components.ButtonSpec { kind: .Ghost, size: .Md, fill: true }, p, .CloseEntryDialog)
-            }
+            labeled_field(mut v, "note", "Note ", "Optional ", p, s.note, { move value => Msg.Note { value } })
         }
     }, .CloseEntryDialog)
 }
@@ -825,67 +777,52 @@ priv fn draw_market_dialog(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
             v.text("mkt-error", pad(s.error), err)
         }
         let name = account_name(s.ledger, s.market_id)
-        let hint = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: .Some(p.text) })
+        let hint = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: .Some(p.muted) })
         v.text("mkt-name", pad(name), hint)
         draw_pad(mut v, "market", "Market value ", s.market_value, p, .Market)
-        serumui.components.button(mut v, "save-mkt", "Update value ", serumui.components.ButtonSpec { kind: .Primary, size: .Md, fill: true }, p, .UpdateMarket)
-        serumui.components.button(mut v, "cancel-mkt", "Cancel ", serumui.components.ButtonSpec { kind: .Ghost, size: .Md, fill: true }, p, .CloseMarket)
+        v.row("mkt-actions", ui.Box { h: .Hug, gap: 12.0, align: .Center }) { mut v =>
+            draw_strong_action(mut v, "save-mkt", "Update value ", p, .UpdateMarket)
+            draw_quiet_action(mut v, "cancel-mkt", "Cancel ", p, .CloseMarket)
+        }
     }, .CloseMarket)
 }
 
 priv fn draw_amount_field(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
-    section_label(mut v, "amount-lab", "Amount ", p)
-    let readout_st = v.style(ui.Style {
-        font: ui.Font.sized(28.0, ui.FACE_TABULAR_MONO)
-        color: .Some(p.text)
-        bg: .Some(ui.Color.clear())
-    })
-    v.button_box("amount-readout", pad(money_pad_display(s.amount)), .Fill, .Fixed { pt: 36.0 }, readout_st, .OpenAmountPad)
-    if s.amount_open {
-        bind_pad_on_keys(mut v, .Amount)
-        bind_pad_keys(mut v, .Amount)
-        draw_amount_pad(mut v, p)
+    let tone = match entry_from_ix(s.kind_ix) {
+        .Spend => p.danger
+        .Income => p.ok
+        .Transfer => p.text
     }
+    let readout_st = v.style(ui.Style {
+        font: ui.Font.aligned(40.0, ui.FACE_TABULAR_MONO, .Left)
+        color: .Some(tone)
+        bg: .Some(ui.Color.clear())
+        pad: ui.Insets.xy(0.0, 4.0)
+    })
+    v.button_box("amount-readout", pad(money_pad_display(s.amount)), .Fill, .Fixed { pt: 52.0 }, readout_st, .OpenAmountPad)
 }
 
 priv fn draw_amount_pad(mut v: ui.View<Msg>, p: serumui.Palette) {
-    let pad_st = v.style(ui.Style {
-        bg: .Some(p.sunken)
-        border: .Some(p.border)
-        border_w: p.border_w
-        radius: 10.0
-        pad: ui.Insets.all(8.0)
-    })
-    v.col("amount-pad", ui.Box { w: .Fill, h: .Hug, gap: 6.0, style: pad_st }) { mut v =>
+    v.col("amount-pad", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
         let keys = ["1 ", "2 ", "3 ", "4 ", "5 ", "6 ", "7 ", "8 ", "9 ", ". ", "0 ", "⌫ "]
         for row in 0..4 {
-            v.row("amount-pad-${row}", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
+            v.row("amount-pad-${row}", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
                 for col in 0..3 {
                     let i = row * 3 + col
                     let msg = pad_key_msg(.Amount, i)
-                    let btn: serumui.components.ButtonKind = if i == 11 { .Danger } else { .Secondary }
-                    serumui.components.button(
-                        mut v, "amount-k${i}", keys[i],
-                        serumui.components.ButtonSpec { kind: btn, size: .Md, fill: true },
-                        p, msg
-                    )
+                    draw_pad_key(mut v, "amount-k${i}", keys[i], p, msg)
                 }
             }
         }
-        v.row("amount-pad-extra", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
-            serumui.components.button(mut v, "amount-clear", "Clear ", serumui.components.ButtonSpec { kind: .Ghost, size: .Md, fill: true }, p, .AmountClear)
-            serumui.components.button(mut v, "amount-done", "Done ", serumui.components.ButtonSpec { kind: .Primary, size: .Md, fill: true }, p, .AmountDone)
+        v.row("amount-pad-extra", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+            draw_quiet_action(mut v, "amount-clear", "Clear ", p, .AmountClear)
+            draw_quiet_action(mut v, "amount-done", "Done ", p, .AmountDone)
         }
     }
 }
 
 priv fn draw_live_date_picker(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
-    section_label(mut v, "date", "Date ", p)
-    serumui.components.button(
-        mut v, "date-chosen", pad(entry_date_label(s.date, s.today, s.locale)),
-        serumui.components.ButtonSpec { kind: .Secondary, size: .Md, fill: true },
-        p, .OpenDatePicker
-    )
+    draw_value_row(mut v, "date-chosen", "Date ", pad(entry_date_label(s.date, s.today, s.locale)), p, .OpenDatePicker)
     if s.date_picker_open {
         draw_live_day_strip(s, mut v, p)
     }
@@ -895,14 +832,17 @@ priv fn draw_live_day_strip(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
     let end = parse_iso(s.cal, s.today)
     let selected = parse_iso(s.date, s.today)
     let at_today = !date_after(s.today, s.cal, s.today)
-    serumui.components.card(mut v, "day-card", pad(month_title(s.date, s.today)), pad(s.date), p) { mut v =>
+    v.col("day-card", ui.Box { w: .Fill, h: .Hug, gap: 8.0, pad: ui.Insets.xy(0.0, 6.0) }) { mut v =>
         v.row("day-nav", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
-            serumui.components.button(mut v, "prev-days", "Earlier ", serumui.components.ButtonSpec { kind: .Ghost, size: .Sm }, p, .PrevDays)
+            draw_quiet_action(mut v, "prev-days", "Earlier ", p, .PrevDays)
+            v.space()
+            let month_st = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_MEDIUM), color: .Some(p.muted) })
+            v.text("day-month", pad(month_title(s.date, s.today)), month_st)
             v.space()
             if at_today {
-                v.spacer("next-days-off", .Fixed { pt: 72.0 }, .Fixed { pt: 28.0 })
+                v.spacer("next-days-off", .Fixed { pt: 56.0 }, .Fixed { pt: 24.0 })
             } else {
-                serumui.components.button(mut v, "next-days", "Later ", serumui.components.ButtonSpec { kind: .Ghost, size: .Sm }, p, .NextDays)
+                draw_quiet_action(mut v, "next-days", "Later ", p, .NextDays)
             }
         }
         v.row("day-strip", ui.Box { w: .Fill, h: .Hug, gap: 4.0, align: .Center }) { mut v =>
@@ -914,11 +854,7 @@ priv fn draw_live_day_strip(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
                 let wd = v.style(ui.Style { font: ui.Font.aligned(10.0, ui.FACE_MEDIUM, .Center), color: .Some(p.muted) })
                 v.col("dcol-${ago}", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
                     v.text_box("wd-${ago}", pad(std.time.weekday_short(std.time.weekday(d))), .Fill, .Fixed { pt: 16.0 }, wd)
-                    serumui.components.button(
-                        mut v, "day-${ago}", pad("${d.day.to_u64()}"),
-                        serumui.components.ButtonSpec { kind: if is_sel { .Primary } else { .Ghost }, size: .Sm, fill: true },
-                        p, .PickDay { ago }
-                    )
+                    draw_day_chip(mut v, "day-${ago}", pad("${d.day.to_u64()}"), is_sel, p, .PickDay { ago })
                 }
             }
         }
@@ -938,26 +874,14 @@ priv fn draw_pad(mut v: ui.View<Msg>, key: str, label: str, value: str, p: serum
     v.button_box("${key}-readout", pad(money_pad_display(value)), .Fill, .Fixed { pt: 36.0 }, readout_st, .FocusMoney)
     bind_pad_on_keys(mut v, kind)
     bind_pad_keys(mut v, kind)
-    let pad_st = v.style(ui.Style {
-        bg: .Some(p.sunken)
-        border: .Some(p.border)
-        border_w: p.border_w
-        radius: 10.0
-        pad: ui.Insets.all(8.0)
-    })
-    v.col("${key}-pad", ui.Box { w: .Fill, h: .Hug, gap: 6.0, style: pad_st }) { mut v =>
+    v.col("${key}-pad", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
         let keys = ["1 ", "2 ", "3 ", "4 ", "5 ", "6 ", "7 ", "8 ", "9 ", ". ", "0 ", "⌫ "]
         for row in 0..4 {
-            v.row("${key}-pad-${row}", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
+            v.row("${key}-pad-${row}", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
                 for col in 0..3 {
                     let i = row * 3 + col
                     let msg = pad_key_msg(kind, i)
-                    let btn: serumui.components.ButtonKind = if i == 11 { .Danger } else { .Secondary }
-                    serumui.components.button(
-                        mut v, "${key}-k${i}", keys[i],
-                        serumui.components.ButtonSpec { kind: btn, size: .Md, fill: true },
-                        p, msg
-                    )
+                    draw_pad_key(mut v, "${key}-k${i}", keys[i], p, msg)
                 }
             }
         }
@@ -1046,7 +970,7 @@ priv fn live_pad_digit_msg(kind: PadKind, digit: u64) -> Msg {
 }
 
 priv fn draw_notes(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
-    serumui.components.card(mut v, "notes-card", "Ledger notes ", "Write a note, then save it into the editor. ", p) { mut v =>
+    v.col("notes-card", ui.Box { w: .Fill, h: .Hug, gap: 10.0 }) { mut v =>
         if s.notes_doc is .Some(doc) && s.notes_pane is .Some(pane) {
             text_editor(
                 mut v, "notes", "Notes ", doc, pane, s.journal,
@@ -1054,7 +978,7 @@ priv fn draw_notes(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
                     title: "Ledger notes "
                     height: 160.0
                     mono: false
-                    show_stats: true
+                    show_stats: false
                     read_only: true
                 },
                 p
@@ -1063,9 +987,10 @@ priv fn draw_notes(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
             let miss = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: .Some(p.danger) })
             v.text("notes-missing", "The notes editor could not be opened. ", miss)
         }
-        labeled_field(mut v, "journal", "Note draft ", s.journal_draft, p, { move value => Msg.Journal { value } })
-        serumui.components.button(mut v, "save-notes", "Save notes ", serumui.components.ButtonSpec { kind: .Primary, size: .Md, fill: true }, p, .SaveJournal)
-        serumui.components.button(mut v, "notes-add", "Add entry ", serumui.components.ButtonSpec { kind: .Secondary, size: .Md }, p, .OpenEntryDialog)
+        labeled_field(mut v, "journal", "Note ", "Write here ", p, s.journal_draft, { move value => Msg.Journal { value } })
+        v.row("notes-actions", ui.Box { h: .Hug, gap: 12.0, align: .Center }) { mut v =>
+            draw_strong_action(mut v, "save-notes", "Save notes ", p, .SaveJournal)
+        }
     }
 }
 
@@ -1090,56 +1015,159 @@ priv fn draw_account_dropdown(s: Model, mut v: ui.View<Msg>, p: serumui.Palette,
     let open = if dest { s.to_open } else { s.from_open }
     let sel = if active < n { active } else { n - 1 }
     let key = if dest { "to-acct" } else { "from-acct" }
-    let head = options[sel].clone()
-    head.push(if open { "▴ " } else { "▾ " })
-    serumui.components.button(
-        mut v, key, head,
-        serumui.components.ButtonSpec { kind: if open { .Primary } else { .Secondary }, size: .Md, fill: true },
-        p, if dest { .ToggleTo } else { .ToggleFrom }
-    )
+    let label = if dest { "To " } else if entry_from_ix(s.kind_ix) is .Transfer { "From " } else { "Account " }
+    draw_value_row(mut v, key, label, options[sel].clone(), p, if dest { .ToggleTo } else { .ToggleFrom })
     if open {
-        for i in 0..n {
-            let on = i == sel
-            let row = if on { "✓ " } else { "  " }
-            row.push(options[i])
-            if dest {
-                serumui.components.button(
-                    mut v, "to-opt-${i}", row,
-                    serumui.components.ButtonSpec { kind: if on { .Primary } else { .Ghost }, size: .Sm, fill: true },
-                    p, .ToAccount { ix: i }
-                )
-            } else {
-                serumui.components.button(
-                    mut v, "from-opt-${i}", row,
-                    serumui.components.ButtonSpec { kind: if on { .Primary } else { .Ghost }, size: .Sm, fill: true },
-                    p, .Account { ix: i }
-                )
+        v.col("${key}-list", ui.Box { w: .Fill, h: .Hug, gap: 0.0, pad: ui.Insets.xy(0.0, 4.0) }) { mut v =>
+            for i in 0..n {
+                let on = i == sel
+                let row_st = v.style(ui.Style {
+                    bg: .Some(if on { p.selected } else { ui.Color.clear() })
+                    radius: 8.0
+                    font: ui.Font.sized(14.0, ui.FACE_REGULAR)
+                    color: .Some(if on { p.text } else { p.muted })
+                    pad: ui.Insets.xy(10.0, 8.0)
+                })
+                if dest {
+                    v.button_box("to-opt-${i}", options[i].clone(), .Fill, .Fixed { pt: 36.0 }, row_st, .ToAccount { ix: i })
+                } else {
+                    v.button_box("from-opt-${i}", options[i].clone(), .Fill, .Fixed { pt: 36.0 }, row_st, .Account { ix: i })
+                }
             }
         }
     }
 }
 
-priv fn labeled_field(mut v: ui.View<Msg>, key: str, label: str, value: str, p: serumui.Palette, send: |move str| -> Msg) {
-    let lab = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_MEDIUM), color: .Some(p.muted) })
-    v.text("${key}-label", label, lab)
-    v.field(key, label, value, ui.FieldSpec {}, send)
-}
-
-priv fn section_label(mut v: ui.View<Msg>, key: str, label: str, p: serumui.Palette) {
-    let st = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_MEDIUM), color: .Some(p.muted) })
-    v.text(key, label, st)
-}
-
-priv fn metric_label(mut v: ui.View<Msg>, key: str, text: str, p: serumui.Palette) {
-    let st = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: .Some(p.text) })
-    v.row(key, ui.Box { w: .Fill, h: .Hug }) { mut v =>
-        v.text("t", text, st)
+priv fn labeled_field(mut v: ui.View<Msg>, key: str, label: str, hint: str, p: serumui.Palette, value: str, send: |move str| -> Msg) {
+    let field_st = v.style(ui.Style {
+        bg: .Some(ui.Color.clear())
+        color: .Some(p.text)
+        font: ui.Font.sized(14.0, ui.FACE_REGULAR)
+        pad: ui.Insets.xy(0.0, 2.0)
+    })
+    v.row("${key}-row", ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center, pad: ui.Insets.xy(0.0, 6.0) }) { mut v =>
+        let lab = v.style(ui.Style { font: ui.Font.sized(14.0, ui.FACE_REGULAR), color: .Some(p.muted) })
+        v.text("${key}-label", label, lab)
+        v.field(key, hint, value, ui.FieldSpec { style: field_st }, send)
     }
 }
 
-priv fn metric_value(mut v: ui.View<Msg>, key: str, text: str, p: serumui.Palette) {
-    let st = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD), color: .Some(p.text) })
-    v.text(key, text, st)
+priv fn section_label(mut v: ui.View<Msg>, key: str, label: str, p: serumui.Palette) {
+    let st = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_MEDIUM), color: .Some(p.faint) })
+    v.text(key, label, st)
+}
+
+priv fn hairline(mut v: ui.View<Msg>, key: str, p: serumui.Palette) {
+    let st = v.style(ui.Style { bg: .Some(p.subtle) })
+    v.rect(key, ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: st })
+}
+
+priv fn draw_amount_row(mut v: ui.View<Msg>, key: str, name: str, amount: str, tone: ui.Color, p: serumui.Palette) {
+    v.row(key, ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center, pad: ui.Insets.xy(0.0, 8.0) }) { mut v =>
+        let name_st = v.style(ui.Style { font: ui.Font.sized(14.0, ui.FACE_REGULAR), color: .Some(p.text) })
+        v.row("name", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+            v.text("t", name, name_st)
+        }
+        let amt_st = v.style(ui.Style { font: ui.Font.sized(14.0, ui.FACE_TABULAR_MONO), color: .Some(tone) })
+        v.text("amt", amount, amt_st)
+    }
+}
+
+priv fn draw_empty_line(mut v: ui.View<Msg>, key: str, copy: str, p: serumui.Palette, move action: Msg, action_label: str) {
+    v.row(key, ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center, pad: ui.Insets.xy(0.0, 8.0) }) { mut v =>
+        let st = v.style(ui.Style { font: ui.Font.sized(14.0, ui.FACE_REGULAR), color: .Some(p.muted) })
+        v.text("copy", copy, st)
+        draw_quiet_action(mut v, "act", action_label, p, move action)
+    }
+}
+
+priv fn draw_value_row(mut v: ui.View<Msg>, key: str, label: str, value: str, p: serumui.Palette, move msg: Msg) {
+    v.row(key, ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center, pad: ui.Insets.xy(0.0, 8.0) }) { mut v =>
+        let lab = v.style(ui.Style { font: ui.Font.sized(14.0, ui.FACE_REGULAR), color: .Some(p.muted) })
+        v.text("lab", label, lab)
+        v.space()
+        let val = v.style(ui.Style {
+            bg: .Some(ui.Color.clear())
+            hover_bg: .Some(p.selected)
+            color: .Some(p.text)
+            font: ui.Font.aligned(14.0, ui.FACE_REGULAR, .Right)
+            radius: 6.0
+            pad: ui.Insets.xy(4.0, 2.0)
+        })
+        v.button_box("hit", value, .Hug, .Fixed { pt: 28.0 }, val, move msg)
+    }
+    hairline(mut v, "${key}-rule", p)
+}
+
+priv fn draw_day_chip(mut v: ui.View<Msg>, key: str, label: str, on: bool, p: serumui.Palette, move msg: Msg) {
+    let st = v.style(ui.Style {
+        bg: .Some(if on { p.text } else { ui.Color.clear() })
+        hover_bg: .Some(if on { p.text } else { p.selected })
+        color: .Some(if on { p.bg } else { p.muted })
+        font: ui.Font.aligned(12.0, if on { ui.FACE_SEMIBOLD } else { ui.FACE_MEDIUM }, .Center)
+        radius: 8.0
+        pad: ui.Insets.xy(6.0, 4.0)
+    })
+    v.button_box(key, label, .Fill, .Fixed { pt: 28.0 }, st, move msg)
+}
+
+priv fn draw_chip(mut v: ui.View<Msg>, key: str, label: str, on: bool, p: serumui.Palette, move msg: Msg) {
+    let st = v.style(ui.Style {
+        bg: .Some(if on { p.raised } else { ui.Color.clear() })
+        hover_bg: .Some(p.selected)
+        color: .Some(if on { p.text } else { p.muted })
+        font: ui.Font.aligned(12.0, if on { ui.FACE_SEMIBOLD } else { ui.FACE_MEDIUM }, .Center)
+        radius: 8.0
+        pad: ui.Insets.xy(8.0, 4.0)
+    })
+    v.button_box(key, label, .Hug, .Fixed { pt: 26.0 }, st, move msg)
+}
+
+priv fn draw_rail_item(mut v: ui.View<Msg>, key: str, label: str, on: bool, p: serumui.Palette, move msg: Msg) {
+    let st = v.style(ui.Style {
+        bg: .Some(if on { p.selected } else { ui.Color.clear() })
+        hover_bg: .Some(p.selected)
+        color: .Some(if on { p.text } else { p.muted })
+        font: ui.Font.sized(13.0, if on { ui.FACE_SEMIBOLD } else { ui.FACE_MEDIUM })
+        radius: 8.0
+        pad: ui.Insets.xy(10.0, 6.0)
+    })
+    v.button_box(key, label, .Fill, .Fixed { pt: 32.0 }, st, move msg)
+}
+
+priv fn draw_quiet_action(mut v: ui.View<Msg>, key: str, label: str, p: serumui.Palette, move msg: Msg) {
+    let st = v.style(ui.Style {
+        bg: .Some(ui.Color.clear())
+        hover_bg: .Some(p.selected)
+        color: .Some(p.muted)
+        font: ui.Font.aligned(13.0, ui.FACE_MEDIUM, .Center)
+        radius: 8.0
+        pad: ui.Insets.xy(8.0, 4.0)
+    })
+    v.button_box(key, label, .Hug, .Fixed { pt: 28.0 }, st, move msg)
+}
+
+priv fn draw_strong_action(mut v: ui.View<Msg>, key: str, label: str, p: serumui.Palette, move msg: Msg) {
+    let st = v.style(ui.Style {
+        bg: .Some(p.text)
+        hover_bg: .Some(p.text.with_alpha(0.88))
+        color: .Some(p.bg)
+        font: ui.Font.aligned(13.0, ui.FACE_SEMIBOLD, .Center)
+        radius: 8.0
+        pad: ui.Insets.xy(14.0, 6.0)
+    })
+    v.button_box(key, label, .Hug, .Fixed { pt: 32.0 }, st, move msg)
+}
+
+priv fn draw_pad_key(mut v: ui.View<Msg>, key: str, label: str, p: serumui.Palette, move msg: Msg) {
+    let st = v.style(ui.Style {
+        bg: .Some(p.selected)
+        hover_bg: .Some(p.raised)
+        color: .Some(p.text)
+        font: ui.Font.aligned(16.0, ui.FACE_MEDIUM, .Center)
+        radius: 8.0
+    })
+    v.button_box(key, label, .Fill, .Fixed { pt: 36.0 }, st, move msg)
 }
 
 priv fn signed_amount(e: Entry) -> str {
@@ -1147,15 +1175,6 @@ priv fn signed_amount(e: Entry) -> str {
         .Spend => format_cents(-e.amount_cents)
         .Income => format_cents(e.amount_cents)
         .Transfer => format_cents(e.amount_cents)
-    }
-}
-
-priv fn entry_detail(ledger: Ledger, e: Entry) -> str {
-    let from = account_name(ledger, e.account_id)
-    match e.kind {
-        .Transfer => "${e.occurred_on} · ${from} → ${account_name(ledger, e.to_account_id)} "
-        .Spend => "${e.occurred_on} · ${from} · ${if e.category.is_empty() { "Spend" } else { e.category }} "
-        .Income => "${e.occurred_on} · ${from} · ${if e.category.is_empty() { "Income" } else { e.category }} "
     }
 }
 
