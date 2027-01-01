@@ -45,9 +45,10 @@ pub enum Msg {
     DismissNotice
     OpenAccountDialog
     CloseAccountDialog
-    PickDay { day: u64 }
-    PrevMonth
-    NextMonth
+    PickDay { ago: u64 }
+    PrevDays
+    NextDays
+    OpenDatePicker
     ToggleSidebar
     PickRow { ix: u64 }
     FocusMoney
@@ -88,6 +89,8 @@ pub struct Model {
     pub cal: str = "2026-12-01"
     pub edit_id: i64 = 0
     pub status_ix: u64 = 0
+    pub date_picker_open: bool = false
+    pub locale: str = "en-US"
 }
 
 priv fn open_notes(move text: str) -> (Option<ui.SharedDocument>, Option<ui.authority.Owner>) {
@@ -121,7 +124,7 @@ pub fn boot(today: str, move ledger: Ledger, sample: bool) -> Model {
         journal_draft: journal
         notes_doc
         notes_pane
-        cal: month_start(today)
+        cal: today.clone()
     }
 }
 
@@ -211,14 +214,89 @@ priv fn iso_from_day(cal: str, day: u64, fallback: str) -> str {
     out
 }
 
-priv fn pretty_date(raw: str, fallback: str) -> str {
+priv fn iso_add_days(iso: str, n: i64, fallback: str) -> str {
+    std.time.format_date(std.time.add_days(parse_iso(iso, fallback), n))
+}
+
+priv fn date_after(a: str, b: str, fallback: str) -> bool {
+    std.time.days_from_civil(parse_iso(a, fallback)) > std.time.days_from_civil(parse_iso(b, fallback))
+}
+
+priv fn days_ago(iso: str, today: str) -> u64 {
+    let delta = std.time.days_from_civil(parse_iso(today, today)) - std.time.days_from_civil(parse_iso(iso, today))
+    if delta < 0 { 0 } else { delta.to_u64() }
+}
+
+priv fn clamp_entry_date(raw: str, today: str) -> str {
+    let parsed = std.time.parse_date(raw) catch {
+        std.Malformed { .. } => return today.clone()
+    }
+    let iso = std.time.format_date(parsed)
+    if date_after(iso, today, today) { today.clone() } else { iso }
+}
+
+priv fn strip_end_for(selected: str, today: str) -> str {
+    let later = iso_add_days(selected, 3, today)
+    if date_after(later, today, today) { today.clone() } else { later }
+}
+
+priv fn locale_area(locale: str) -> str {
+    let key = locale.clone()
+    let cut = key.find(".") catch {
+        std.NotFound {} => key.len()
+    }
+    let base = if cut < key.len() { key[0..cut].clone() } else { key }
+    let sep = base.find("_") catch {
+        std.NotFound {} => {
+            base.find("-") catch {
+                std.NotFound {} => base.len()
+            }
+        }
+    }
+    if sep + 1 >= base.len() { return "" }
+    let area = base[sep + 1..base.len()].clone()
+    std.text.ascii_lower_str(area)
+}
+
+priv fn ymd_locale(area: str) -> bool {
+    area == "jp" || area == "cn" || area == "kr" || area == "tw" || area == "hu" || area == "lt" || area == "mn"
+}
+
+priv fn mdy_locale(area: str) -> bool {
+    area.is_empty() || area == "us" || area == "ph" || area == "fm" || area == "pw" || area == "bz"
+}
+
+priv fn localized_date(raw: str, fallback: str, locale: str) -> str {
     let d = parse_iso(raw, fallback)
-    let out = std.time.month_long(d.month)
-    out.push(" ")
-    std.text.push_u64(mut out, d.day.to_u64())
-    out.push(", ")
-    std.text.push_i64(mut out, d.year.to_i64())
+    let area = locale_area(locale)
+    let month = std.time.month_long(d.month)
+    let out = ""
+    if ymd_locale(area) {
+        std.text.push_i64(mut out, d.year.to_i64())
+        out.push(" ")
+        out.push(month)
+        out.push(" ")
+        std.text.push_u64(mut out, d.day.to_u64())
+    } else if mdy_locale(area) {
+        out.push(month)
+        out.push(" ")
+        std.text.push_u64(mut out, d.day.to_u64())
+        out.push(", ")
+        std.text.push_i64(mut out, d.year.to_i64())
+    } else {
+        std.text.push_u64(mut out, d.day.to_u64())
+        out.push(" ")
+        out.push(month)
+        out.push(" ")
+        std.text.push_i64(mut out, d.year.to_i64())
+    }
     out
+}
+
+pub fn entry_date_label(date: str, today: str, locale: str) -> str {
+    if date == today { return "today" }
+    if date == iso_add_days(today, -1, today) { return "yesterday" }
+    localized_date(date, today, locale)
 }
 
 priv fn month_title(cal: str, fallback: str) -> str {
@@ -227,18 +305,6 @@ priv fn month_title(cal: str, fallback: str) -> str {
     out.push(" ")
     std.text.push_i64(mut out, d.year.to_i64())
     out
-}
-
-priv fn sunday_ix(d: std.time.Date) -> u64 {
-    match std.time.weekday(d) {
-        .Sun => 0
-        .Mon => 1
-        .Tue => 2
-        .Wed => 3
-        .Thu => 4
-        .Fri => 5
-        .Sat => 6
-    }
 }
 
 pub fn draw(s: Model, mut v: ui.View<Msg>) {
@@ -734,44 +800,44 @@ priv fn draw_market_dialog(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
 
 priv fn draw_live_date_picker(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
     section_label(mut v, "date", "Date ", p)
-    let chosen = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD), color: .Some(p.text) })
-    v.text("date-chosen", pad(pretty_date(s.date, s.today)), chosen)
-    draw_live_month_grid(s, mut v, p)
+    serumui.components.button(
+        mut v, "date-chosen", pad(entry_date_label(s.date, s.today, s.locale)),
+        serumui.components.ButtonSpec { kind: .Secondary, size: .Md, fill: true },
+        p, .OpenDatePicker
+    )
+    if s.date_picker_open {
+        draw_live_day_strip(s, mut v, p)
+    }
 }
 
-priv fn draw_live_month_grid(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
-    let first = parse_iso(s.cal, s.today)
-    let dim = std.time.days_in_month(first.year, first.month).to_u64()
-    let start = sunday_ix(first)
+priv fn draw_live_day_strip(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
+    let end = parse_iso(s.cal, s.today)
     let selected = parse_iso(s.date, s.today)
-    serumui.components.card(mut v, "month-card", pad(month_title(s.cal, s.today)), pad(s.date), p) { mut v =>
-        v.row("month-nav", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
-            serumui.components.button(mut v, "prev-month", "Prev ", serumui.components.ButtonSpec { kind: .Ghost, size: .Sm }, p, .PrevMonth)
+    let at_today = !date_after(s.today, s.cal, s.today)
+    serumui.components.card(mut v, "day-card", pad(month_title(s.date, s.today)), pad(s.date), p) { mut v =>
+        v.row("day-nav", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+            serumui.components.button(mut v, "prev-days", "Earlier ", serumui.components.ButtonSpec { kind: .Ghost, size: .Sm }, p, .PrevDays)
             v.space()
-            serumui.components.button(mut v, "next-month", "Next ", serumui.components.ButtonSpec { kind: .Ghost, size: .Sm }, p, .NextMonth)
-        }
-        let wd = ["Su ", "Mo ", "Tu ", "We ", "Th ", "Fr ", "Sa "]
-        v.row("wd", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
-            for i in 0..7 {
-                let st = v.style(ui.Style { font: ui.Font.aligned(11.0, ui.FACE_MEDIUM, .Center), color: .Some(p.muted) })
-                v.text_box("wd-${i}", wd[i], .Fill, .Fixed { pt: 18.0 }, st)
+            if at_today {
+                v.spacer("next-days-off", .Fixed { pt: 72.0 }, .Fixed { pt: 28.0 })
+            } else {
+                serumui.components.button(mut v, "next-days", "Later ", serumui.components.ButtonSpec { kind: .Ghost, size: .Sm }, p, .NextDays)
             }
         }
-        for week in 0..6 {
-            v.row("wk-${week}", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
-                for col in 0..7 {
-                    let cell = week * 7 + col
-                    if cell < start || cell >= start + dim {
-                        v.spacer("blank-${cell}", .Fill, .Fixed { pt: 28.0 })
-                    } else {
-                        let day = cell - start + 1
-                        let is_sel = selected.year == first.year && selected.month == first.month && selected.day.to_u64() == day
-                        serumui.components.button(
-                            mut v, "day-${day}", pad("${day}"),
-                            serumui.components.ButtonSpec { kind: if is_sel { .Primary } else { .Ghost }, size: .Sm, fill: true },
-                            p, .PickDay { day }
-                        )
-                    }
+        v.row("day-strip", ui.Box { w: .Fill, h: .Hug, gap: 4.0, align: .Center }) { mut v =>
+            for k in 0..7 {
+                let d = std.time.add_days(end, k.to_i64() - 6)
+                let iso = std.time.format_date(d)
+                let ago = days_ago(iso, s.today)
+                let is_sel = selected.year == d.year && selected.month == d.month && selected.day == d.day
+                let wd = v.style(ui.Style { font: ui.Font.aligned(10.0, ui.FACE_MEDIUM, .Center), color: .Some(p.muted) })
+                v.col("dcol-${ago}", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+                    v.text_box("wd-${ago}", pad(std.time.weekday_short(std.time.weekday(d))), .Fill, .Fixed { pt: 16.0 }, wd)
+                    serumui.components.button(
+                        mut v, "day-${ago}", pad("${d.day.to_u64()}"),
+                        serumui.components.ButtonSpec { kind: if is_sel { .Primary } else { .Ghost }, size: .Sm, fill: true },
+                        p, .PickDay { ago }
+                    )
                 }
             }
         }
@@ -993,8 +1059,8 @@ pub fn apply(mut s: Model, move msg: Msg) {
         .Category { value } => s.category = value
         .Note { value } => s.note = value
         .Date { value } => {
-            s.date = value
-            s.cal = month_start(s.date)
+            s.date = clamp_entry_date(value, s.today)
+            s.cal = strip_end_for(s.date, s.today)
         }
         .NewAccountName { value } => s.new_account_name = value
         .Opening { value } => s.opening = money_pad_typed(value)
@@ -1034,15 +1100,14 @@ pub fn apply(mut s: Model, move msg: Msg) {
         .EditEntry { id } => open_edit_dialog(mut s, id)
         .MarkPending { id } => mark_entry_status(mut s, id, .Pending)
         .MarkPosted { id } => mark_entry_status(mut s, id, .Posted)
-        .PickDay { day } => {
-            let d = parse_iso(s.cal, s.today)
-            let dim = std.time.days_in_month(d.year, d.month).to_u64()
-            if day >= 1 && day <= dim {
-                s.date = iso_from_day(s.cal, day, s.today)
-            }
+        .PickDay { ago } => {
+            s.date = iso_add_days(s.today, 0 - ago.to_i64(), s.today)
+            s.cal = strip_end_for(s.date, s.today)
+            s.date_picker_open = false
         }
-        .PrevMonth => shift_month(mut s, -1)
-        .NextMonth => shift_month(mut s, 1)
+        .PrevDays => shift_strip(mut s, -7)
+        .NextDays => shift_strip(mut s, 7)
+        .OpenDatePicker => s.date_picker_open = true
         .ToggleSidebar => s.sidebar_open = !s.sidebar_open
         .PickRow { ix } => {
             s.selected_row = ix
@@ -1062,9 +1127,9 @@ pub fn apply(mut s: Model, move msg: Msg) {
     }
 }
 
-priv fn shift_month(mut s: Model, delta: i64) {
-    let d = parse_iso(s.cal, s.today)
-    s.cal = std.time.format_date(std.time.add_months(d, delta))
+priv fn shift_strip(mut s: Model, delta: i64) {
+    let next = iso_add_days(s.cal, delta, s.today)
+    s.cal = if date_after(next, s.today, s.today) { s.today.clone() } else { next }
 }
 
 pub fn opens_money_sheet(msg: Msg) -> bool {
@@ -1226,7 +1291,8 @@ priv fn open_entry_dialog(mut s: Model) {
     s.category = ""
     s.note = ""
     s.date = s.today.clone()
-    s.cal = month_start(s.today)
+    s.cal = s.today.clone()
+    s.date_picker_open = false
     s.account_ix = 0
     s.to_ix = if s.ledger.accounts.len() > 1 { 1 } else { 0 }
     s.error = ""
@@ -1246,8 +1312,9 @@ priv fn open_edit_dialog(mut s: Model, id: i64) {
     s.payee = e.payee.clone()
     s.category = e.category.clone()
     s.note = e.note.clone()
-    s.date = e.occurred_on.clone()
-    s.cal = month_start(e.occurred_on)
+    s.date = clamp_entry_date(e.occurred_on, s.today)
+    s.cal = strip_end_for(s.date, s.today)
+    s.date_picker_open = false
     s.account_ix = account_ix(s.ledger, e.account_id)
     s.to_ix = if e.kind is .Transfer { account_ix(s.ledger, e.to_account_id) } else if s.ledger.accounts.len() > 1 { 1 } else { 0 }
     s.error = ""
@@ -1264,7 +1331,8 @@ priv fn close_entry_dialog(mut s: Model) {
     s.category = ""
     s.note = ""
     s.date = s.today.clone()
-    s.cal = month_start(s.today)
+    s.cal = s.today.clone()
+    s.date_picker_open = false
 }
 
 priv fn mark_entry_status(mut s: Model, id: i64, status: EntryStatus) {
@@ -1317,11 +1385,15 @@ priv fn save_entry(mut s: Model) {
             return
         }
     }
-    let _ = std.time.parse_date(s.date) catch {
+    let occurred = std.time.parse_date(s.date) catch {
         std.Malformed { .. } => {
             s.error = "Pick a date from the calendar."
             return
         }
+    }
+    if date_after(std.time.format_date(occurred), s.today, s.today) {
+        s.error = "Pick today or an earlier date."
+        return
     }
     let kind = entry_from_ix(s.kind_ix)
     let from = account_id_at(s.ledger, s.account_ix)
@@ -1361,4 +1433,5 @@ priv fn save_entry(mut s: Model) {
     s.entry_dialog = false
     s.edit_id = 0
     s.status_ix = 0
+    s.date_picker_open = false
 }

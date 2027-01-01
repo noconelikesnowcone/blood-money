@@ -21,6 +21,9 @@ pub enum MockMsg {
     OpeningDot
     OpeningBack
     PickDay { day: u64 }
+    PrevDays
+    NextDays
+    OpenDatePicker
     PickRow { ix: u64 }
     OpenEntry
     CloseEntry
@@ -43,6 +46,8 @@ pub struct Mock {
     pub new_account_name: str = ""
     pub opening: str = ""
     pub day: u64 = 29
+    pub strip_end: u64 = 29
+    pub date_picker_open: bool = false
     pub selected_row: u64 = 0
     pub entry_open: bool = false
     pub account_open: bool = false
@@ -71,6 +76,8 @@ priv fn iso_day(day: u64) -> str {
 }
 
 priv fn pretty_day(day: u64) -> str {
+    if day == 29 { return "today" }
+    if day == 28 { return "yesterday" }
     let out = "December "
     std.text.push_u64(mut out, day)
     out.push(", 2026")
@@ -354,35 +361,52 @@ priv fn draw_entry_sheet(s: Mock, mut v: ui.View<MockMsg>, p: serumui.Palette) {
 
 priv fn draw_date_picker(s: Mock, mut v: ui.View<MockMsg>, p: serumui.Palette) {
     mock_section_label(mut v, "date", "Date ", p)
-    let chosen = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD), color: .Some(p.text) })
-    v.text("date-chosen", mock_pad(pretty_day(s.day)), chosen)
-    draw_month_grid(s, mut v, p)
+    serumui.components.button(
+        mut v, "date-chosen", mock_pad(pretty_day(s.day)),
+        serumui.components.ButtonSpec { kind: .Secondary, size: .Md, fill: true },
+        p, .OpenDatePicker
+    )
+    if s.date_picker_open {
+        draw_day_strip(s, mut v, p)
+    }
 }
 
-priv fn draw_month_grid(s: Mock, mut v: ui.View<MockMsg>, p: serumui.Palette) {
-    serumui.components.card(mut v, "month-card", "December 2026 ", mock_pad(iso_day(s.day)), p) { mut v =>
-        let wd = ["Su ", "Mo ", "Tu ", "We ", "Th ", "Fr ", "Sa "]
-        v.row("wd", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
-            for i in 0..7 {
-                let st = v.style(ui.Style { font: ui.Font.aligned(11.0, ui.FACE_MEDIUM, .Center), color: .Some(p.muted) })
-                v.text_box("wd-${i}", wd[i], .Fill, .Fixed { pt: 18.0 }, st)
+priv fn mock_weekday(day: u64) -> str {
+    match (day + 6) % 7 {
+        0 => "Tu "
+        1 => "We "
+        2 => "Th "
+        3 => "Fr "
+        4 => "Sa "
+        5 => "Su "
+        _ => "Mo "
+    }
+}
+
+priv fn draw_day_strip(s: Mock, mut v: ui.View<MockMsg>, p: serumui.Palette) {
+    let end = if s.strip_end < 7 { 7 } else if s.strip_end > 29 { 29 } else { s.strip_end }
+    serumui.components.card(mut v, "day-card", "December 2026 ", mock_pad(iso_day(s.day)), p) { mut v =>
+        v.row("day-nav", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+            serumui.components.button(mut v, "prev-days", "Earlier ", serumui.components.ButtonSpec { kind: .Ghost, size: .Sm }, p, .PrevDays)
+            v.space()
+            if end >= 29 {
+                v.spacer("next-days-off", .Fixed { pt: 72.0 }, .Fixed { pt: 28.0 })
+            } else {
+                serumui.components.button(mut v, "next-days", "Later ", serumui.components.ButtonSpec { kind: .Ghost, size: .Sm }, p, .NextDays)
             }
         }
-        for week in 0..6 {
-            v.row("wk-${week}", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
-                for col in 0..7 {
-                    let cell = week * 7 + col
-                    if cell < 2 || cell >= 33 {
-                        v.spacer("blank-${cell}", .Fill, .Fixed { pt: 28.0 })
-                    } else {
-                        let day = cell - 1
-                        let selected = day == s.day
-                        serumui.components.button(
-                            mut v, "day-${day}", mock_pad("${day}"),
-                            serumui.components.ButtonSpec { kind: if selected { .Primary } else { .Ghost }, size: .Sm, fill: true },
-                            p, .PickDay { day }
-                        )
-                    }
+        v.row("day-strip", ui.Box { w: .Fill, h: .Hug, gap: 4.0, align: .Center }) { mut v =>
+            for k in 0..7 {
+                let day = end - 6 + k
+                let selected = day == s.day
+                let wd = v.style(ui.Style { font: ui.Font.aligned(10.0, ui.FACE_MEDIUM, .Center), color: .Some(p.muted) })
+                v.col("dcol-${day}", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+                    v.text_box("wd-${day}", mock_weekday(day), .Fill, .Fixed { pt: 16.0 }, wd)
+                    serumui.components.button(
+                        mut v, "day-${day}", mock_pad("${day}"),
+                        serumui.components.ButtonSpec { kind: if selected { .Primary } else { .Ghost }, size: .Sm, fill: true },
+                        p, .PickDay { day }
+                    )
                 }
             }
         }
@@ -537,12 +561,28 @@ pub fn mock_apply(mut s: Mock, move msg: MockMsg) {
         .OpeningDot => s.opening = money_pad_dot(s.opening)
         .OpeningBack => s.opening = money_pad_back(s.opening)
         .PickDay { day } => {
-            if day >= 1 && day <= 31 { s.day = day }
+            if day >= 1 && day <= 29 {
+                s.day = day
+                let later = day + 3
+                s.strip_end = if later > 29 { 29 } else if later < 7 { 7 } else { later }
+                s.date_picker_open = false
+            }
+        }
+        .OpenDatePicker => s.date_picker_open = true
+        .PrevDays => {
+            if s.strip_end > 13 { s.strip_end -= 7 } else { s.strip_end = 7 }
+        }
+        .NextDays => {
+            let next = s.strip_end + 7
+            s.strip_end = if next > 29 { 29 } else { next }
         }
         .PickRow { ix } => s.selected_row = ix
         .OpenEntry => {
             s.entry_open = true
             s.account_open = false
+            s.day = 29
+            s.strip_end = 29
+            s.date_picker_open = false
         }
         .CloseEntry => s.entry_open = false
         .OpenAccount => {

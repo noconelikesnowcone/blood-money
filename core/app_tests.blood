@@ -166,11 +166,62 @@ test "marking a ledger entry pending keeps the balance" {
     assert posted.status is .Posted
 }
 
-test "picking a calendar day updates the live entry date" {
+test "new entry date defaults to today" {
     let s = boot_sample("2026-12-29")
     apply(mut s, .OpenEntryDialog)
-    apply(mut s, .PickDay { day: 14 })
+    assert s.date == "2026-12-29"
+    assert s.cal == "2026-12-29"
+    assert !s.date_picker_open
+    assert entry_date_label(s.date, s.today, s.locale) == "today"
+}
+
+test "entry date labels use today yesterday and a localized date" {
+    assert entry_date_label("2026-12-29", "2026-12-29", "en-US") == "today"
+    assert entry_date_label("2026-12-28", "2026-12-29", "en-US") == "yesterday"
+    assert entry_date_label("2026-12-14", "2026-12-29", "en_US.UTF-8") == "December 14, 2026"
+    assert entry_date_label("2026-12-14", "2026-12-29", "en-GB") == "14 December 2026"
+    assert entry_date_label("2026-12-14", "2026-12-29", "ja-JP") == "2026 December 14"
+}
+
+test "clicking the date opens the picker and picking a day closes it" {
+    let s = boot_sample("2026-12-29")
+    apply(mut s, .OpenEntryDialog)
+    apply(mut s, .OpenDatePicker)
+    assert s.date_picker_open
+    apply(mut s, .PickDay { ago: 1 })
+    assert s.date == "2026-12-28"
+    assert !s.date_picker_open
+    apply(mut s, .OpenDatePicker)
+    assert s.date_picker_open
+}
+
+test "picking a nearby day updates the live entry date" {
+    let s = boot_sample("2026-12-29")
+    apply(mut s, .OpenEntryDialog)
+    apply(mut s, .PickDay { ago: 1 })
+    assert s.date == "2026-12-28"
+    assert s.cal == "2026-12-29"
+    apply(mut s, .PickDay { ago: 15 })
     assert s.date == "2026-12-14"
-    apply(mut s, .PrevMonth)
-    assert s.cal == "2026-11-01"
+    assert s.cal == "2026-12-17"
+    apply(mut s, .PrevDays)
+    assert s.cal == "2026-12-10"
+    apply(mut s, .NextDays)
+    apply(mut s, .NextDays)
+    assert s.cal == "2026-12-24"
+    apply(mut s, .NextDays)
+    assert s.cal == "2026-12-29"
+}
+
+test "future dates cannot be saved on an entry" {
+    let s = boot_sample("2026-12-29")
+    apply(mut s, .OpenEntryDialog)
+    apply(mut s, .Amount { value: "12.00" })
+    apply(mut s, .Payee { value: "Harbor Market" })
+    apply(mut s, .Date { value: "2026-12-30" })
+    assert s.date == "2026-12-29"
+    s.date = "2026-12-30"
+    apply(mut s, .SaveEntry)
+    assert s.entry_dialog
+    assert s.error == "Pick today or an earlier date."
 }
