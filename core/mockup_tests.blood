@@ -11,8 +11,11 @@ test "studio mockup starts on overview with day 29" {
 test "picking a calendar day updates the mockup date" {
     let s = mock_boot()
     mock_apply(mut s, .OpenEntry)
+    assert s.day == 29
     mock_apply(mut s, .PickDay { day: 14 })
     assert s.entry_open
+    assert s.day == 14
+    mock_apply(mut s, .PickDay { day: 30 })
     assert s.day == 14
 }
 
