@@ -7,7 +7,7 @@ The native app stores the ledger in SQLite. A browser preview of the same Blood 
 ## What you can do
 
 - See net worth, this month's income and spending, and spending by category
-- Browse the ledger, add an entry, and void an entry
+- Browse the ledger, add an entry, mark it pending or posted, edit it for a correction, and void an entry
 - Add checking, savings, petty cash, credit, gift card, digital cash, or investment accounts
 - Update an investment account's market value
 - Record a spend, income, or transfer with a money pad, payee, category, calendar date, and note
@@ -17,6 +17,8 @@ The native app stores the ledger in SQLite. A browser preview of the same Blood 
 The screens use Serum UI on the Crimson Nocturne palette. Wide windows use the Studio layout: a side rail, KPI cards, and tables. Narrow windows use the Desk layout: a bento overview and floating dock, with a spotlight navbar on wider phones and tablets. Add account and Add entry each open a Serum UI `sheet`. Money values use a 10-digit pad that also accepts the keyboard. Dates use a month grid. The Notes tab uses Serum UI `text_editor`. Blood 0.0.27 draws that editor but does not route typing into it, so the Notes tab saves a draft into the editor.
 
 Investment accounts keep a market value and count that value toward net worth. Credit accounts keep a debt balance: spending raises the debt, and a transfer to the card is a payment that reduces it. Existing Cash accounts are shown as petty cash. Digital cash covers balances such as Apple Cash.
+
+Each live entry is pending or posted. New entries start posted. Pending entries still change balances and monthly totals. Existing ledger files load as posted. Edit opens the same entry sheet so amount, payee, category, date, accounts, note, and status can be corrected.
 
 Amounts are stored as integer cents. The first launch asks whether to start with a clean ledger or load the labeled sample. A sample ledger can be cleared later with Start clean.
 

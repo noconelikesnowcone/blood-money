@@ -75,6 +75,47 @@ test "a transfer to credit is a payment that reduces the debt" {
     assert account_balance(ledger, card) == 51000
 }
 
+test "pending entries still change balances and monthly totals" {
+    let ledger = empty_ledger()
+    let checking = add_account(mut ledger, "Checking", .Checking, 10000)?
+    let id = add_entry(mut ledger, .Spend, checking, 0, 2500, "Food", "Market", "", "2026-12-03")?
+    assert set_entry_status(mut ledger, id, .Pending)
+    assert account_balance(ledger, checking) == 7500
+    assert month_spend(ledger, "2026-12") == 2500
+    assert net_worth(ledger) == 7500
+    let .Some(entry) = entry_by_id(ledger, id) else {
+        assert false
+        return
+    }
+    assert entry.status is .Pending
+    assert set_entry_status(mut ledger, id, .Posted)
+    let .Some(posted) = entry_by_id(ledger, id) else {
+        assert false
+        return
+    }
+    assert posted.status is .Posted
+}
+
+test "editing an entry keeps its id and updates the balance" {
+    let ledger = empty_ledger()
+    let checking = add_account(mut ledger, "Checking", .Checking, 10000)?
+    let id = add_entry(mut ledger, .Spend, checking, 0, 2500, "Food", "Market", "", "2026-12-03")?
+    assert update_entry(mut ledger, id, .Spend, checking, 0, 1800, "Groceries", "Harbor Market", "Corrected", "2026-12-04", .Pending)?
+    let .Some(entry) = entry_by_id(ledger, id) else {
+        assert false
+        return
+    }
+    assert entry.id == id
+    assert entry.amount_cents == 1800
+    assert entry.payee == "Harbor Market"
+    assert entry.category == "Groceries"
+    assert entry.note == "Corrected"
+    assert entry.occurred_on == "2026-12-04"
+    assert entry.status is .Pending
+    assert account_balance(ledger, checking) == 8200
+    assert ledger.next_entry_id == id + 1
+}
+
 test "investment market value updates net worth" {
     let ledger = empty_ledger()
     let checking = add_account(mut ledger, "Checking", .Checking, 10000)?
