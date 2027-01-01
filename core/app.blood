@@ -48,6 +48,7 @@ pub enum Msg {
     PickDay { ago: u64 }
     PrevDays
     NextDays
+    OpenDatePicker
     ToggleSidebar
     PickRow { ix: u64 }
     FocusMoney
@@ -88,6 +89,7 @@ pub struct Model {
     pub cal: str = "2026-12-01"
     pub edit_id: i64 = 0
     pub status_ix: u64 = 0
+    pub date_picker_open: bool = false
 }
 
 priv fn open_notes(move text: str) -> (Option<ui.SharedDocument>, Option<ui.authority.Owner>) {
@@ -748,9 +750,14 @@ priv fn draw_market_dialog(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
 
 priv fn draw_live_date_picker(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
     section_label(mut v, "date", "Date ", p)
-    let chosen = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD), color: .Some(p.text) })
-    v.text("date-chosen", pad(pretty_date(s.date, s.today)), chosen)
-    draw_live_day_strip(s, mut v, p)
+    serumui.components.button(
+        mut v, "date-chosen", pad(pretty_date(s.date, s.today)),
+        serumui.components.ButtonSpec { kind: .Secondary, size: .Md, fill: true },
+        p, .OpenDatePicker
+    )
+    if s.date_picker_open {
+        draw_live_day_strip(s, mut v, p)
+    }
 }
 
 priv fn draw_live_day_strip(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
@@ -1046,9 +1053,11 @@ pub fn apply(mut s: Model, move msg: Msg) {
         .PickDay { ago } => {
             s.date = iso_add_days(s.today, 0 - ago.to_i64(), s.today)
             s.cal = strip_end_for(s.date, s.today)
+            s.date_picker_open = false
         }
         .PrevDays => shift_strip(mut s, -7)
         .NextDays => shift_strip(mut s, 7)
+        .OpenDatePicker => s.date_picker_open = true
         .ToggleSidebar => s.sidebar_open = !s.sidebar_open
         .PickRow { ix } => {
             s.selected_row = ix
@@ -1233,6 +1242,7 @@ priv fn open_entry_dialog(mut s: Model) {
     s.note = ""
     s.date = s.today.clone()
     s.cal = s.today.clone()
+    s.date_picker_open = false
     s.account_ix = 0
     s.to_ix = if s.ledger.accounts.len() > 1 { 1 } else { 0 }
     s.error = ""
@@ -1254,6 +1264,7 @@ priv fn open_edit_dialog(mut s: Model, id: i64) {
     s.note = e.note.clone()
     s.date = clamp_entry_date(e.occurred_on, s.today)
     s.cal = strip_end_for(s.date, s.today)
+    s.date_picker_open = false
     s.account_ix = account_ix(s.ledger, e.account_id)
     s.to_ix = if e.kind is .Transfer { account_ix(s.ledger, e.to_account_id) } else if s.ledger.accounts.len() > 1 { 1 } else { 0 }
     s.error = ""
@@ -1271,6 +1282,7 @@ priv fn close_entry_dialog(mut s: Model) {
     s.note = ""
     s.date = s.today.clone()
     s.cal = s.today.clone()
+    s.date_picker_open = false
 }
 
 priv fn mark_entry_status(mut s: Model, id: i64, status: EntryStatus) {
@@ -1371,4 +1383,5 @@ priv fn save_entry(mut s: Model) {
     s.entry_dialog = false
     s.edit_id = 0
     s.status_ix = 0
+    s.date_picker_open = false
 }

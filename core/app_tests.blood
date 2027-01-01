@@ -171,6 +171,19 @@ test "new entry date defaults to today" {
     apply(mut s, .OpenEntryDialog)
     assert s.date == "2026-12-29"
     assert s.cal == "2026-12-29"
+    assert !s.date_picker_open
+}
+
+test "clicking the date opens the picker and picking a day closes it" {
+    let s = boot_sample("2026-12-29")
+    apply(mut s, .OpenEntryDialog)
+    apply(mut s, .OpenDatePicker)
+    assert s.date_picker_open
+    apply(mut s, .PickDay { ago: 1 })
+    assert s.date == "2026-12-28"
+    assert !s.date_picker_open
+    apply(mut s, .OpenDatePicker)
+    assert s.date_picker_open
 }
 
 test "picking a nearby day updates the live entry date" {

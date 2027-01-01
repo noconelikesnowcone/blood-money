@@ -23,6 +23,7 @@ pub enum MockMsg {
     PickDay { day: u64 }
     PrevDays
     NextDays
+    OpenDatePicker
     PickRow { ix: u64 }
     OpenEntry
     CloseEntry
@@ -46,6 +47,7 @@ pub struct Mock {
     pub opening: str = ""
     pub day: u64 = 29
     pub strip_end: u64 = 29
+    pub date_picker_open: bool = false
     pub selected_row: u64 = 0
     pub entry_open: bool = false
     pub account_open: bool = false
@@ -357,9 +359,14 @@ priv fn draw_entry_sheet(s: Mock, mut v: ui.View<MockMsg>, p: serumui.Palette) {
 
 priv fn draw_date_picker(s: Mock, mut v: ui.View<MockMsg>, p: serumui.Palette) {
     mock_section_label(mut v, "date", "Date ", p)
-    let chosen = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD), color: .Some(p.text) })
-    v.text("date-chosen", mock_pad(pretty_day(s.day)), chosen)
-    draw_day_strip(s, mut v, p)
+    serumui.components.button(
+        mut v, "date-chosen", mock_pad(pretty_day(s.day)),
+        serumui.components.ButtonSpec { kind: .Secondary, size: .Md, fill: true },
+        p, .OpenDatePicker
+    )
+    if s.date_picker_open {
+        draw_day_strip(s, mut v, p)
+    }
 }
 
 priv fn mock_weekday(day: u64) -> str {
@@ -556,8 +563,10 @@ pub fn mock_apply(mut s: Mock, move msg: MockMsg) {
                 s.day = day
                 let later = day + 3
                 s.strip_end = if later > 29 { 29 } else if later < 7 { 7 } else { later }
+                s.date_picker_open = false
             }
         }
+        .OpenDatePicker => s.date_picker_open = true
         .PrevDays => {
             if s.strip_end > 13 { s.strip_end -= 7 } else { s.strip_end = 7 }
         }
@@ -571,6 +580,7 @@ pub fn mock_apply(mut s: Mock, move msg: MockMsg) {
             s.account_open = false
             s.day = 29
             s.strip_end = 29
+            s.date_picker_open = false
         }
         .CloseEntry => s.entry_open = false
         .OpenAccount => {
