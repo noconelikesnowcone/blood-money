@@ -7,6 +7,11 @@ priv struct AccountRow {
     priv name: str
     priv kind: str
     priv opening_cents: i64
+    priv interest_bps: i64
+    priv limit_cents: i64
+    priv min_balance_cents: i64
+    priv rate_set: i64
+    priv min_set: i64
 }
 
 @derive(sql.Row)
@@ -22,6 +27,7 @@ priv struct EntryRow {
     priv occurred_on: str
     priv voided: i64
     priv status: str
+    priv interest_bps: i64
 }
 
 @derive(sql.Row)
@@ -46,7 +52,12 @@ pub fn ensure_schema() needs { sql.Db } fails { sql.Error } {
             id INTEGER PRIMARY KEY,
             name TEXT NOT NULL UNIQUE,
             kind TEXT NOT NULL,
-            opening_cents INTEGER NOT NULL
+            opening_cents INTEGER NOT NULL,
+            interest_bps INTEGER NOT NULL DEFAULT 0,
+            limit_cents INTEGER NOT NULL DEFAULT 0,
+            min_balance_cents INTEGER NOT NULL DEFAULT 0,
+            rate_set INTEGER NOT NULL DEFAULT 0,
+            min_set INTEGER NOT NULL DEFAULT 0
         );
         CREATE TABLE IF NOT EXISTS entries (
             id INTEGER PRIMARY KEY,
@@ -59,7 +70,8 @@ pub fn ensure_schema() needs { sql.Db } fails { sql.Error } {
             note TEXT NOT NULL,
             occurred_on TEXT NOT NULL,
             voided INTEGER NOT NULL,
-            status TEXT NOT NULL DEFAULT 'Posted'
+            status TEXT NOT NULL DEFAULT 'Posted',
+            interest_bps INTEGER NOT NULL DEFAULT 0
         );
         CREATE TABLE IF NOT EXISTS meta (
             id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -71,19 +83,35 @@ pub fn ensure_schema() needs { sql.Db } fails { sql.Error } {
             started INTEGER NOT NULL
         );
     """)?
-    migrate_entry_status()?
+    let _ = add_missing_column("entries", "status", "TEXT NOT NULL DEFAULT 'Posted'")?
+    for column in ["interest_bps", "limit_cents", "min_balance_cents", "rate_set", "min_set"] {
+        let _ = add_missing_column("accounts", column, "INTEGER NOT NULL DEFAULT 0")?
+    }
+    if add_missing_column("entries", "interest_bps", "INTEGER NOT NULL DEFAULT 0")? {
+        fill_entry_rates_from_cards()?
+    }
 }
 
-priv fn migrate_entry_status() needs { sql.Db } fails { sql.Error } {
+priv fn add_missing_column(table: str, column: str, decl: str) -> bool needs { sql.Db } fails { sql.Error } {
     let row = sql.query_opt<SqlRow>(
-        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'entries'",
-        [],
+        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?",
+        [sql.text(table)],
     )?
     if row is .Some(found) {
-        if found.sql.contains("status") { return }
+        if found.sql.contains(column) { return false }
     }
+    let _ = sql.exec("ALTER TABLE ${table} ADD COLUMN ${column} ${decl}", [])?
+    true
+}
+
+/// Runs once, when the entry rate column is added. A transfer between two cards uses the source card.
+priv fn fill_entry_rates_from_cards() needs { sql.Db } fails { sql.Error } {
     let _ = sql.exec(
-        "ALTER TABLE entries ADD COLUMN status TEXT NOT NULL DEFAULT 'Posted'",
+        "UPDATE entries SET interest_bps = COALESCE((SELECT interest_bps FROM accounts WHERE id = entries.to_account_id AND kind = 'Credit'), 0) WHERE kind = 'Transfer'",
+        [],
+    )?
+    let _ = sql.exec(
+        "UPDATE entries SET interest_bps = (SELECT interest_bps FROM accounts WHERE id = entries.account_id) WHERE account_id IN (SELECT id FROM accounts WHERE kind = 'Credit')",
         [],
     )?
 }
@@ -91,11 +119,11 @@ priv fn migrate_entry_status() needs { sql.Db } fails { sql.Error } {
 pub fn load_ledger() -> blood_money.Ledger needs { sql.Db } fails { sql.Error } {
     ensure_schema()?
     let accounts = sql.query_as<AccountRow>(
-        "SELECT id, name, kind, opening_cents FROM accounts ORDER BY id",
+        "SELECT id, name, kind, opening_cents, interest_bps, limit_cents, min_balance_cents, rate_set, min_set FROM accounts ORDER BY id",
         [],
     )?
     let entries = sql.query_as<EntryRow>(
-        "SELECT id, kind, account_id, to_account_id, amount_cents, category, payee, note, occurred_on, voided, status FROM entries ORDER BY id",
+        "SELECT id, kind, account_id, to_account_id, amount_cents, category, payee, note, occurred_on, voided, status, interest_bps FROM entries ORDER BY id",
         [],
     )?
     let ledger = blood_money.empty_ledger()
@@ -105,6 +133,11 @@ pub fn load_ledger() -> blood_money.Ledger needs { sql.Db } fails { sql.Error } 
             name: row.name.clone()
             kind: parse_account_kind(row.kind)
             opening_cents: row.opening_cents
+            interest_bps: row.interest_bps
+            limit_cents: row.limit_cents
+            min_balance_cents: row.min_balance_cents
+            rate_set: row.rate_set != 0
+            min_set: row.min_set != 0
         })
         if row.id >= ledger.next_account_id { ledger.next_account_id = row.id + 1 }
     }
@@ -121,6 +154,7 @@ pub fn load_ledger() -> blood_money.Ledger needs { sql.Db } fails { sql.Error } 
             occurred_on: row.occurred_on.clone()
             status: parse_entry_status(row.status)
             voided: row.voided != 0
+            interest_bps: row.interest_bps
         })
         if row.id >= ledger.next_entry_id { ledger.next_entry_id = row.id + 1 }
     }
@@ -143,13 +177,23 @@ pub fn save_ledger(ledger: blood_money.Ledger) needs { sql.Db } fails { sql.Erro
             sql.exec("DELETE FROM accounts", [])?
             for a in ledger.accounts {
                 let _ = sql.exec(
-                    "INSERT INTO accounts(id, name, kind, opening_cents) VALUES(?, ?, ?, ?)",
-                    [sql.int(a.id), sql.text(a.name), sql.text(kind_store(a.kind)), sql.int(a.opening_cents)],
+                    "INSERT INTO accounts(id, name, kind, opening_cents, interest_bps, limit_cents, min_balance_cents, rate_set, min_set) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    [
+                        sql.int(a.id),
+                        sql.text(a.name),
+                        sql.text(kind_store(a.kind)),
+                        sql.int(a.opening_cents),
+                        sql.int(a.interest_bps),
+                        sql.int(a.limit_cents),
+                        sql.int(a.min_balance_cents),
+                        sql.int(if a.rate_set { 1 } else { 0 }),
+                        sql.int(if a.min_set { 1 } else { 0 }),
+                    ],
                 )?
             }
             for e in ledger.entries {
                 let _ = sql.exec(
-                    "INSERT INTO entries(id, kind, account_id, to_account_id, amount_cents, category, payee, note, occurred_on, voided, status) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    "INSERT INTO entries(id, kind, account_id, to_account_id, amount_cents, category, payee, note, occurred_on, voided, status, interest_bps) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     [
                         sql.int(e.id),
                         sql.text(entry_store(e.kind)),
@@ -162,6 +206,7 @@ pub fn save_ledger(ledger: blood_money.Ledger) needs { sql.Db } fails { sql.Erro
                         sql.text(e.occurred_on),
                         sql.int(if e.voided { 1 } else { 0 }),
                         sql.text(status_store(e.status)),
+                        sql.int(e.interest_bps),
                     ],
                 )?
             }

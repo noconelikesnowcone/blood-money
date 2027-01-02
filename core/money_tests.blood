@@ -33,3 +33,17 @@ test "money pad keeps ten digits and two cents places" {
     assert money_pad_display("") == "$0.00"
     assert money_pad_display("64.75") == "$64.75"
 }
+
+test "parses and formats percent rates" {
+    assert parse_rate_bps("4")? == 400
+    assert parse_rate_bps("4.5")? == 450
+    assert parse_rate_bps(" 4.50 ")? == 450
+    assert parse_rate_bps("0")? == 0
+    assert format_rate(450) == "4.50%"
+    assert format_rate(2499) == "24.99%"
+    assert format_rate(5) == "0.05%"
+    for bad in ["", "-1", "4.505", "abc"] {
+        let refused = try parse_rate_bps(bad)
+        assert refused.is_err()
+    }
+}

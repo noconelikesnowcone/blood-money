@@ -99,3 +99,106 @@ test "first launch stays pending until a start choice is saved" {
         assert loaded.entries.is_empty()
     }
 }
+
+test "round-trips account terms and entry rates" {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Fixed, sql.sqlite.Memory } {
+        let ledger = blood_money.empty_ledger()
+        let savings = blood_money.add_account(mut ledger, "Rainy day", .Savings, 100000)?
+        let card = blood_money.add_account(mut ledger, "Visa", .Credit, 0)?
+        assert blood_money.set_interest_rate(mut ledger, savings, 425)
+        assert blood_money.set_min_balance(mut ledger, savings, 0)
+        assert blood_money.set_interest_rate(mut ledger, card, 0)
+        assert blood_money.set_credit_limit(mut ledger, card, 500000)
+        let id = blood_money.add_entry(mut ledger, .Spend, card, 0, 2500, "Food", "Cafe", "", "2026-12-03")?
+        assert blood_money.set_entry_rate(mut ledger, id, 1999)
+        save_ledger(ledger)?
+        let loaded = load_ledger()?
+        assert loaded.accounts[0].interest_bps == 425
+        assert loaded.accounts[0].min_balance_cents == 0
+        assert blood_money.has_min_balance(loaded.accounts[0])
+        assert loaded.accounts[1].interest_bps == 0
+        assert blood_money.has_rate(loaded.accounts[1])
+        assert !blood_money.has_min_balance(loaded.accounts[1])
+        assert loaded.accounts[1].limit_cents == 500000
+        assert loaded.entries[0].interest_bps == 1999
+    }
+}
+
+const OLDER_ENTRIES: str = """
+    CREATE TABLE entries (
+        id INTEGER PRIMARY KEY,
+        kind TEXT NOT NULL,
+        account_id INTEGER NOT NULL,
+        to_account_id INTEGER NOT NULL,
+        amount_cents INTEGER NOT NULL,
+        category TEXT NOT NULL,
+        payee TEXT NOT NULL,
+        note TEXT NOT NULL,
+        occurred_on TEXT NOT NULL,
+        voided INTEGER NOT NULL,
+        status TEXT NOT NULL DEFAULT 'Posted'
+    );
+    INSERT INTO entries VALUES(1, 'Spend', 2, 0, 2500, 'Food', 'Cafe', '', '2026-12-03', 0, 'Posted');
+    INSERT INTO entries VALUES(2, 'Transfer', 1, 2, 1000, '', 'Transfer', '', '2026-12-04', 0, 'Posted');
+    INSERT INTO entries VALUES(3, 'Transfer', 2, 3, 1000, '', 'Transfer', '', '2026-12-05', 0, 'Posted');
+    INSERT INTO entries VALUES(4, 'Spend', 1, 0, 900, 'Food', 'Market', '', '2026-12-06', 0, 'Posted');
+"""
+
+test "older accounts load without terms, and a first card rate is snapshotted" {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Fixed, sql.sqlite.Memory } {
+        sql.exec_script(OLDER_ENTRIES)?
+        sql.exec_script("""
+            CREATE TABLE accounts (
+                id INTEGER PRIMARY KEY,
+                name TEXT NOT NULL UNIQUE,
+                kind TEXT NOT NULL,
+                opening_cents INTEGER NOT NULL
+            );
+            INSERT INTO accounts VALUES(1, 'Savings', 'Savings', 10000);
+            INSERT INTO accounts VALUES(2, 'Visa', 'Credit', 0);
+            INSERT INTO accounts VALUES(3, 'Amex', 'Credit', 0);
+        """)?
+        let ledger = load_ledger()?
+        assert !blood_money.has_rate(ledger.accounts[0])
+        assert !blood_money.has_min_balance(ledger.accounts[0])
+        assert ledger.accounts[1].limit_cents == 0
+        assert ledger.entries[0].interest_bps == 0
+        assert blood_money.set_interest_rate(mut ledger, 2, 2499)
+        save_ledger(ledger)?
+        let again = load_ledger()?
+        assert blood_money.set_interest_rate(mut again, 2, 1899)
+        save_ledger(again)?
+        let loaded = load_ledger()?
+        assert loaded.accounts[1].interest_bps == 1899
+        assert loaded.entries[0].interest_bps == 2499
+        assert loaded.entries[1].interest_bps == 2499
+        assert loaded.entries[2].interest_bps == 2499
+        assert loaded.entries[3].interest_bps == 0
+    }
+}
+
+test "adding the entry rate column snapshots the cards' current rates once" {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Fixed, sql.sqlite.Memory } {
+        sql.exec_script(OLDER_ENTRIES)?
+        sql.exec_script("""
+            CREATE TABLE accounts (
+                id INTEGER PRIMARY KEY,
+                name TEXT NOT NULL UNIQUE,
+                kind TEXT NOT NULL,
+                opening_cents INTEGER NOT NULL,
+                interest_bps INTEGER NOT NULL DEFAULT 0
+            );
+            INSERT INTO accounts VALUES(1, 'Savings', 'Savings', 10000, 425);
+            INSERT INTO accounts VALUES(2, 'Visa', 'Credit', 0, 2499);
+            INSERT INTO accounts VALUES(3, 'Amex', 'Credit', 0, 1999);
+        """)?
+        ensure_schema()?
+        let _ = sql.exec("UPDATE accounts SET interest_bps = 2999 WHERE id = 2", [])?
+        let loaded = load_ledger()?
+        assert loaded.accounts[1].interest_bps == 2999
+        assert loaded.entries[0].interest_bps == 2499
+        assert loaded.entries[1].interest_bps == 2499
+        assert loaded.entries[2].interest_bps == 2499
+        assert loaded.entries[3].interest_bps == 0
+    }
+}
