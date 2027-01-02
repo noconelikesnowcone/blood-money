@@ -71,6 +71,40 @@ priv fn group_thousands(n: i64) -> str {
     out
 }
 
+/// Parses a percent such as `4`, `4.5`, or `4.50` into hundredths of a percent.
+pub fn parse_rate_bps(raw: str) -> i64 fails { AmountError } {
+    let bps = parse_cents(raw)?
+    if bps < 0 { fail .Malformed }
+    bps
+}
+
+/// Formats hundredths of a percent as `4.50%`.
+pub fn format_rate(bps: i64) -> str {
+    let out = if bps < 0 { "−" } else { "" }
+    out.push(rate_input(if bps < 0 { -bps } else { bps }))
+    out.push("%")
+    out
+}
+
+/// Writes a rate the way the percent field takes it: `4.50`.
+pub fn rate_input(bps: i64) -> str {
+    let out = ""
+    std.text.push_i64(mut out, bps / 100)
+    out.push(".")
+    let rem = bps % 100
+    if rem < 10 { out.push("0") }
+    std.text.push_i64(mut out, rem)
+    out
+}
+
+pub fn rate_error_text(err: AmountError) -> str {
+    match err {
+        .Blank => "Enter an interest rate."
+        .Overflow => "That interest rate is too large."
+        .Malformed | .NotPositive => "Use a percent such as 4.50."
+    }
+}
+
 pub fn amount_error_text(err: AmountError) -> str {
     match err {
         .Blank => "Enter an amount."

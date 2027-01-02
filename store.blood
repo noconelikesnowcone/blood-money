@@ -7,6 +7,11 @@ priv struct AccountRow {
     priv name: str
     priv kind: str
     priv opening_cents: i64
+    priv interest_bps: i64
+    priv limit_cents: i64
+    priv min_balance_cents: i64
+    priv rate_set: i64
+    priv min_set: i64
 }
 
 @derive(sql.Row)
@@ -22,6 +27,7 @@ priv struct EntryRow {
     priv occurred_on: str
     priv voided: i64
     priv status: str
+    priv interest_bps: i64
 }
 
 @derive(sql.Row)
@@ -40,13 +46,30 @@ priv struct StartedRow {
     priv started: i64
 }
 
+@derive(sql.Row)
+priv struct SettingsRow {
+    priv country: str
+    priv rate_country: str
+    priv rate_bps: Option<i64>
+    priv rate_source: str
+    priv rate_as_of: str
+    priv rate_checked_at: i64
+    priv rate_display: str
+    priv time_zone: str
+}
+
 pub fn ensure_schema() needs { sql.Db } fails { sql.Error } {
     sql.exec_script("""
         CREATE TABLE IF NOT EXISTS accounts (
             id INTEGER PRIMARY KEY,
             name TEXT NOT NULL UNIQUE,
             kind TEXT NOT NULL,
-            opening_cents INTEGER NOT NULL
+            opening_cents INTEGER NOT NULL,
+            interest_bps INTEGER NOT NULL DEFAULT 0,
+            limit_cents INTEGER NOT NULL DEFAULT 0,
+            min_balance_cents INTEGER NOT NULL DEFAULT 0,
+            rate_set INTEGER NOT NULL DEFAULT 0,
+            min_set INTEGER NOT NULL DEFAULT 0
         );
         CREATE TABLE IF NOT EXISTS entries (
             id INTEGER PRIMARY KEY,
@@ -59,7 +82,8 @@ pub fn ensure_schema() needs { sql.Db } fails { sql.Error } {
             note TEXT NOT NULL,
             occurred_on TEXT NOT NULL,
             voided INTEGER NOT NULL,
-            status TEXT NOT NULL DEFAULT 'Posted'
+            status TEXT NOT NULL DEFAULT 'Posted',
+            interest_bps INTEGER NOT NULL DEFAULT 0
         );
         CREATE TABLE IF NOT EXISTS meta (
             id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -71,19 +95,62 @@ pub fn ensure_schema() needs { sql.Db } fails { sql.Error } {
             started INTEGER NOT NULL
         );
     """)?
-    migrate_entry_status()?
+    let _ = add_missing_column("entries", "status", "TEXT NOT NULL DEFAULT 'Posted'")?
+    for column in ["interest_bps", "limit_cents", "min_balance_cents", "rate_set", "min_set"] {
+        let _ = add_missing_column("accounts", column, "INTEGER NOT NULL DEFAULT 0")?
+    }
+    if add_missing_column("entries", "interest_bps", "INTEGER NOT NULL DEFAULT 0")? {
+        fill_entry_rates_from_cards()?
+    }
+    migrate_settings()?
 }
 
-priv fn migrate_entry_status() needs { sql.Db } fails { sql.Error } {
+priv fn migrate_settings() needs { sql.Db } fails { sql.Error } {
     let row = sql.query_opt<SqlRow>(
-        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'entries'",
+        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'settings'",
         [],
     )?
     if row is .Some(found) {
-        if found.sql.contains("status") { return }
+        if found.sql.contains("time_zone") { return }
     }
+    sql.tx_write({ tx =>
+        provide { sql.InTx(tx.id()) } {
+            for column in [
+                "country TEXT NOT NULL DEFAULT ''",
+                "rate_country TEXT NOT NULL DEFAULT ''",
+                "rate_bps INTEGER",
+                "rate_source TEXT NOT NULL DEFAULT ''",
+                "rate_as_of TEXT NOT NULL DEFAULT ''",
+                "rate_checked_at INTEGER NOT NULL DEFAULT 0",
+                "rate_display TEXT NOT NULL DEFAULT 'Absolute'",
+                "time_zone TEXT NOT NULL DEFAULT ''",
+            ] {
+                let _ = sql.exec("ALTER TABLE settings ADD COLUMN $column", [])?
+            }
+        }
+    })?
+}
+
+priv fn add_missing_column(table: str, column: str, decl: str) -> bool needs { sql.Db } fails { sql.Error } {
+    let row = sql.query_opt<SqlRow>(
+        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?",
+        [sql.text(table)],
+    )?
+    if row is .Some(found) {
+        if found.sql.contains(column) { return false }
+    }
+    let _ = sql.exec("ALTER TABLE ${table} ADD COLUMN ${column} ${decl}", [])?
+    true
+}
+
+/// Runs once, when the entry rate column is added. A transfer between two cards uses the source card.
+priv fn fill_entry_rates_from_cards() needs { sql.Db } fails { sql.Error } {
     let _ = sql.exec(
-        "ALTER TABLE entries ADD COLUMN status TEXT NOT NULL DEFAULT 'Posted'",
+        "UPDATE entries SET interest_bps = COALESCE((SELECT interest_bps FROM accounts WHERE id = entries.to_account_id AND kind = 'Credit'), 0) WHERE kind = 'Transfer'",
+        [],
+    )?
+    let _ = sql.exec(
+        "UPDATE entries SET interest_bps = (SELECT interest_bps FROM accounts WHERE id = entries.account_id) WHERE account_id IN (SELECT id FROM accounts WHERE kind = 'Credit')",
         [],
     )?
 }
@@ -91,11 +158,11 @@ priv fn migrate_entry_status() needs { sql.Db } fails { sql.Error } {
 pub fn load_ledger() -> blood_money.Ledger needs { sql.Db } fails { sql.Error } {
     ensure_schema()?
     let accounts = sql.query_as<AccountRow>(
-        "SELECT id, name, kind, opening_cents FROM accounts ORDER BY id",
+        "SELECT id, name, kind, opening_cents, interest_bps, limit_cents, min_balance_cents, rate_set, min_set FROM accounts ORDER BY id",
         [],
     )?
     let entries = sql.query_as<EntryRow>(
-        "SELECT id, kind, account_id, to_account_id, amount_cents, category, payee, note, occurred_on, voided, status FROM entries ORDER BY id",
+        "SELECT id, kind, account_id, to_account_id, amount_cents, category, payee, note, occurred_on, voided, status, interest_bps FROM entries ORDER BY id",
         [],
     )?
     let ledger = blood_money.empty_ledger()
@@ -105,6 +172,11 @@ pub fn load_ledger() -> blood_money.Ledger needs { sql.Db } fails { sql.Error } 
             name: row.name.clone()
             kind: parse_account_kind(row.kind)
             opening_cents: row.opening_cents
+            interest_bps: row.interest_bps
+            limit_cents: row.limit_cents
+            min_balance_cents: row.min_balance_cents
+            rate_set: row.rate_set != 0
+            min_set: row.min_set != 0
         })
         if row.id >= ledger.next_account_id { ledger.next_account_id = row.id + 1 }
     }
@@ -121,6 +193,7 @@ pub fn load_ledger() -> blood_money.Ledger needs { sql.Db } fails { sql.Error } 
             occurred_on: row.occurred_on.clone()
             status: parse_entry_status(row.status)
             voided: row.voided != 0
+            interest_bps: row.interest_bps
         })
         if row.id >= ledger.next_entry_id { ledger.next_entry_id = row.id + 1 }
     }
@@ -143,13 +216,23 @@ pub fn save_ledger(ledger: blood_money.Ledger) needs { sql.Db } fails { sql.Erro
             sql.exec("DELETE FROM accounts", [])?
             for a in ledger.accounts {
                 let _ = sql.exec(
-                    "INSERT INTO accounts(id, name, kind, opening_cents) VALUES(?, ?, ?, ?)",
-                    [sql.int(a.id), sql.text(a.name), sql.text(kind_store(a.kind)), sql.int(a.opening_cents)],
+                    "INSERT INTO accounts(id, name, kind, opening_cents, interest_bps, limit_cents, min_balance_cents, rate_set, min_set) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    [
+                        sql.int(a.id),
+                        sql.text(a.name),
+                        sql.text(kind_store(a.kind)),
+                        sql.int(a.opening_cents),
+                        sql.int(a.interest_bps),
+                        sql.int(a.limit_cents),
+                        sql.int(a.min_balance_cents),
+                        sql.int(if a.rate_set { 1 } else { 0 }),
+                        sql.int(if a.min_set { 1 } else { 0 }),
+                    ],
                 )?
             }
             for e in ledger.entries {
                 let _ = sql.exec(
-                    "INSERT INTO entries(id, kind, account_id, to_account_id, amount_cents, category, payee, note, occurred_on, voided, status) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    "INSERT INTO entries(id, kind, account_id, to_account_id, amount_cents, category, payee, note, occurred_on, voided, status, interest_bps) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     [
                         sql.int(e.id),
                         sql.text(entry_store(e.kind)),
@@ -162,6 +245,7 @@ pub fn save_ledger(ledger: blood_money.Ledger) needs { sql.Db } fails { sql.Erro
                         sql.text(e.occurred_on),
                         sql.int(if e.voided { 1 } else { 0 }),
                         sql.text(status_store(e.status)),
+                        sql.int(e.interest_bps),
                     ],
                 )?
             }
@@ -241,6 +325,61 @@ pub fn save_started(started: i64) needs { sql.Db } fails { sql.Error } {
     )?
 }
 
+/// Loads country, rate, display, and time zone. `rate_checked_at` is UTC Unix seconds.
+pub fn load_settings() -> blood_money.Settings needs { sql.Db } fails { sql.Error } {
+    ensure_schema()?
+    let row = sql.query_opt<SettingsRow>(
+        "SELECT country, rate_country, rate_bps, rate_source, rate_as_of, rate_checked_at, rate_display, time_zone FROM settings WHERE id = 1",
+        [],
+    )?
+    let .Some(r) = row else { return blood_money.Settings {} }
+    let prefs = blood_money.Settings {
+        country: r.country.clone()
+        display: if r.rate_display == "Relative" { .Relative } else { .Absolute }
+        time_zone: r.time_zone.clone()
+    }
+    if !r.rate_country.is_empty() {
+        prefs.rate = .Some(blood_money.CountryRate {
+            country: r.rate_country.clone()
+            bps: r.rate_bps
+            source: blood_money.rate_source_from_code(r.rate_source)
+            as_of: r.rate_as_of.clone()
+            checked_at: r.rate_checked_at
+        })
+    }
+    prefs
+}
+
+pub fn save_settings(prefs: blood_money.Settings) needs { sql.Db } fails { sql.Error } {
+    ensure_schema()?
+    let country = ""
+    let bps = sql.null()
+    let source = ""
+    let as_of = ""
+    let checked_at: i64 = 0
+    if prefs.rate is .Some(rate) {
+        country = rate.country.clone()
+        if rate.bps is .Some(value) { bps = sql.int(value) }
+        source = blood_money.rate_source_code(rate.source)
+        as_of = rate.as_of.clone()
+        checked_at = rate.checked_at
+    }
+    let display = if prefs.display is .Relative { "Relative" } else { "Absolute" }
+    let _ = sql.exec(
+        "INSERT INTO settings(id, started, country, rate_country, rate_bps, rate_source, rate_as_of, rate_checked_at, rate_display, time_zone) VALUES(1, 0, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET country = excluded.country, rate_country = excluded.rate_country, rate_bps = excluded.rate_bps, rate_source = excluded.rate_source, rate_as_of = excluded.rate_as_of, rate_checked_at = excluded.rate_checked_at, rate_display = excluded.rate_display, time_zone = excluded.time_zone",
+        [
+            sql.text(prefs.country),
+            sql.text(country),
+            move bps,
+            sql.text(source),
+            sql.text(as_of),
+            sql.int(checked_at),
+            sql.text(display),
+            sql.text(prefs.time_zone),
+        ],
+    )?
+}
+
 pub fn default_ledger_path() -> str needs { std.sys.Env } {
     if std.sys.Env.var_non_empty("BLOOD_MONEY_DB") is .Some(path) { return path }
     if std.sys.Env.var_non_empty("XDG_DATA_HOME") is .Some(base) {
@@ -252,6 +391,7 @@ pub fn default_ledger_path() -> str needs { std.sys.Env } {
     "ledger.sqlite"
 }
 
-pub fn today_iso() -> str needs { std.sys.Clock } {
-    std.time.format_date(std.time.utc(std.sys.Clock.wall()).date)
+/// Now as Unix seconds (UTC). Use `local_today` or `timestamp_label` to show it.
+pub fn utc_now() -> i64 needs { std.sys.Clock } {
+    std.sys.Clock.wall().ns / 1_000_000_000
 }

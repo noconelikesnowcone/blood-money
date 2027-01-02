@@ -1,0 +1,311 @@
+/// Settings: country, its looked-up rate, rate display, and time zone.
+namespace blood_money
+
+/// The last answer for a country. `bps` is `.None` when the source publishes no rate for it.
+@derive(Eq)
+pub struct CountryRate {
+    pub country: str
+    pub bps: Option<i64>
+    pub source: RateSource
+    pub as_of: str
+    /// When the app asked, in Unix seconds (UTC).
+    pub checked_at: i64
+}
+
+/// What the store keeps. An empty `country` or `time_zone` means the user has not picked one.
+pub struct Settings {
+    pub country: str = ""
+    pub rate: Option<CountryRate> = .None
+    pub display: RateDisplay = .Absolute
+    pub time_zone: str = ""
+}
+
+@derive(Copy, Eq, Show)
+pub enum LookupError { Unreachable, BadReply, NoValue }
+
+@derive(Copy, Eq)
+pub enum RateLookup { Idle, Wanted, Loading, Failed { error: LookupError } }
+
+@derive(Copy, Eq)
+pub enum SettingsPicker { Closed, Country, Zone }
+
+/// The saved rate, when it belongs to the chosen country.
+priv fn current_rate(prefs: Settings) -> Option<CountryRate> {
+    if prefs.country.is_empty() { return .None }
+    if prefs.rate is .Some(rate) {
+        if rate.country == prefs.country { return .Some(rate.clone()) }
+    }
+    .None
+}
+
+/// The benchmark that relative display compares against.
+pub fn benchmark_bps(prefs: Settings) -> Option<i64> {
+    let .Some(rate) = current_rate(prefs) else { return .None }
+    rate.bps
+}
+
+/// Shows an absolute rate the way the user chose in Settings.
+pub fn shown_rate(s: Model, bps: i64) -> str {
+    display_rate(bps, benchmark_bps(s.prefs), s.prefs.display)
+}
+
+/// Shows a stored UTC timestamp in the chosen zone.
+pub fn shown_timestamp(s: Model, unix_secs: i64) -> str {
+    timestamp_label(s.zone, unix_secs, s.locale)
+}
+
+/// The chosen zone, else the device's, else UTC.
+pub fn resolve_zone(chosen: str, device: str) -> Zone {
+    zone_named(chosen) ?? (zone_named(device) ?? utc_zone())
+}
+
+/// Applies loaded settings to a booted model. Call `set_now` after it.
+pub fn adopt_settings(mut s: Model, move prefs: Settings, device_zone: str) {
+    s.prefs = move prefs
+    s.device_zone = device_zone.clone()
+    s.zone = resolve_zone(s.prefs.time_zone, s.device_zone)
+}
+
+/// Tells the model the current UTC time, so `today` follows the chosen zone past midnight.
+pub fn set_now(mut s: Model, unix_secs: i64) {
+    s.now_unix = unix_secs
+    refresh_today(mut s)
+}
+
+priv fn refresh_today(mut s: Model) {
+    // The browser preview has no clock and keeps its sample day.
+    if s.now_unix == 0 { return }
+    let today = local_today(s.zone, s.now_unix)
+    if today == s.today { return }
+    s.today = today
+    if !s.entry_dialog {
+        s.date = s.today.clone()
+        s.cal = s.today.clone()
+    }
+}
+
+priv fn want_rate(mut s: Model) {
+    s.rate_lookup = if s.live_rates && !s.prefs.country.is_empty() { .Wanted } else { .Idle }
+}
+
+priv fn pick_country(mut s: Model, code: str) {
+    close_settings_picker(mut s)
+    if country_name(code).is_empty() || code == s.prefs.country { return }
+    s.prefs.country = code.clone()
+    s.prefs_dirty = true
+    want_rate(mut s)
+}
+
+/// Picks a zone by name. An empty name goes back to the device's zone.
+priv fn pick_zone(mut s: Model, name: str) {
+    close_settings_picker(mut s)
+    if !name.is_empty() && zone_named(name) is .None { return }
+    s.prefs.time_zone = name.clone()
+    s.prefs_dirty = true
+    s.zone = resolve_zone(s.prefs.time_zone, s.device_zone)
+    refresh_today(mut s)
+}
+
+priv fn pick_rate_display(mut s: Model, display: RateDisplay) {
+    s.prefs.display = display
+    s.prefs_dirty = true
+}
+
+priv fn toggle_settings_picker(mut s: Model, picker: SettingsPicker) {
+    s.settings_picker = if s.settings_picker == picker { .Closed } else { picker }
+    s.settings_find = ""
+}
+
+priv fn close_settings_picker(mut s: Model) {
+    s.settings_picker = .Closed
+    s.settings_find = ""
+}
+
+/// Records a lookup's answer. A failure keeps the saved rate, and an answer for a country the user
+/// has since left is dropped.
+pub fn finish_rate_lookup(mut s: Model, country: str, move outcome: Result<RateQuote, LookupError>, unix_secs: i64) {
+    if country != s.prefs.country { return }
+    let source = rate_source(country)
+    let found = CountryRate { country: country.clone(), bps: .None, source, as_of: "", checked_at: unix_secs }
+    match move outcome {
+        .Ok(quote) => {
+            found.bps = .Some(quote.bps)
+            found.as_of = quote.as_of.clone()
+        }
+        .Err(error) => {
+            if error is .Unreachable | .BadReply {
+                s.rate_lookup = .Failed { error }
+                return
+            }
+        }
+    }
+    s.prefs.rate = .Some(move found)
+    s.prefs_dirty = true
+    s.rate_lookup = .Idle
+}
+
+priv fn settings_match(text: str, find: str) -> bool {
+    let want = std.text.ascii_lower_str(find.trim()).replace("_", " ")
+    want.is_empty() || std.text.ascii_lower_str(text).replace("_", " ").contains(want)
+}
+
+priv fn matching_countries(find: str) -> Vec<Country> {
+    countries().filter { c => settings_match("${c.name} ${c.also} ${c.code}", find) }
+}
+
+priv fn matching_zones(find: str) -> Vec<str> {
+    zone_names().filter { name => settings_match(name, find) }
+}
+
+/// What to say when the last lookup failed, or an empty string.
+priv fn lookup_error_text(s: Model) -> str {
+    let .Failed { error } = s.rate_lookup else { return "" }
+    let who = rate_source_name(rate_source(s.prefs.country))
+    let what = if error is .Unreachable { "Could not reach the $who." } else { "The $who sent a reply this app could not read." }
+    let kept = if current_rate(s.prefs) is .Some(_) { "Showing the last saved rate." } else { "No rate is saved for this country yet." }
+    "$what $kept "
+}
+
+/// World Bank series can stop years ago, so a rate three or more years behind gets a warning.
+priv fn old_rate_text(rate: CountryRate, today: str) -> str {
+    if rate.as_of.len() < 4 || today.len() < 4 { return "" }
+    let year = std.num.parse_i64(rate.as_of[0..4]) ?? 0
+    let now = std.num.parse_i64(today[0..4]) ?? 0
+    if year + 2 >= now { return "" }
+    "This figure is old. The ${rate_source_name(rate.source)} has nothing newer for this country. "
+}
+
+priv fn rate_display_note(s: Model) -> str {
+    if s.prefs.display is .Absolute { return "" }
+    if benchmark_bps(s.prefs) is .None {
+        return "Relative display needs a country rate. Rates show as absolute until there is one. "
+    }
+    if rate_source(s.prefs.country) is .WorldBank {
+        return "For this country, prime means the published lending rate. "
+    }
+    ""
+}
+
+priv fn zone_value_text(s: Model) -> str {
+    let name = s.zone.name.replace("_", " ")
+    if !s.prefs.time_zone.is_empty() { return "$name " }
+    if zone_named(s.device_zone) is .Some(_) { "$name (this device) " } else { "$name (device zone not found) " }
+}
+
+priv fn zone_note_text(s: Model) -> str {
+    let noon = std.time.days_from_civil(parse_iso(s.today, s.today)) * 86400 + 43200
+    let at = if s.now_unix == 0 { noon } else { s.now_unix }
+    "${zone_abbr(s.zone, at)}, ${zone_offset_label(s.zone, at)}. Today is ${localized_date(s.today, s.today, s.locale)}. "
+}
+
+priv fn draw_settings(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
+    v.col("settings", ui.Box { w: .Fill, h: .Hug, gap: 22.0 }) { mut v =>
+        v.col("set-country", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+            let name = country_name(s.prefs.country)
+            draw_value_row(mut v, "country", "Country ", if name.is_empty() { "Choose a country " } else { pad(name) }, p, .ToggleCountryPicker)
+            if s.settings_picker is .Country {
+                draw_settings_find(s, mut v, p, "Country name ")
+                let found = matching_countries(s.settings_find)
+                draw_settings_options(mut v, p, found.is_empty()) { mut v =>
+                    for c in found {
+                        draw_settings_option(mut v, "country-${c.code}", pad(c.name), c.code == s.prefs.country, p, .PickCountry { code: c.code.clone() })
+                    }
+                }
+            }
+            draw_country_rate(s, mut v, p)
+        }
+        v.col("set-display", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+            v.row("display-row", ui.Box { w: .Fill, h: .Hug, gap: 4.0, align: .Center }) { mut v =>
+                let lab = v.style(ui.Style { font: ui.Font.sized(14.0, ui.FACE_REGULAR), color: .Some(p.muted) })
+                v.text("display-lab", "Rate display ", lab)
+                v.space()
+                draw_chip(mut v, "display-abs", "Absolute ", s.prefs.display is .Absolute, p, .PickRateDisplay { display: .Absolute })
+                draw_chip(mut v, "display-rel", "Relative to prime ", s.prefs.display is .Relative, p, .PickRateDisplay { display: .Relative })
+            }
+            draw_settings_note(mut v, "display-note", rate_display_note(s), p.muted)
+        }
+        v.col("set-zone", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+            draw_value_row(mut v, "zone", "Time zone ", zone_value_text(s), p, .ToggleZonePicker)
+            if s.settings_picker is .Zone {
+                draw_settings_find(s, mut v, p, "City or region ")
+                let found = matching_zones(s.settings_find)
+                draw_settings_options(mut v, p, found.is_empty()) { mut v =>
+                    if s.settings_find.trim().is_empty() {
+                        draw_settings_option(mut v, "zone-device", "Use this device's time zone ", s.prefs.time_zone.is_empty(), p, .PickZone { name: "" })
+                    }
+                    for name in found {
+                        draw_settings_option(mut v, "zone-$name", pad(name.replace("_", " ")), name == s.prefs.time_zone, p, .PickZone { name: name.clone() })
+                    }
+                }
+            }
+            draw_settings_note(mut v, "zone-note", zone_note_text(s), p.muted)
+        }
+    }
+}
+
+priv fn draw_country_rate(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
+    if s.prefs.country.is_empty() {
+        draw_settings_note(mut v, "rate-none", "Choose a country to see its prime or lending rate. ", p.muted)
+        return
+    }
+    if current_rate(s.prefs) is .Some(rate) {
+        let source = rate_source_name(rate.source)
+        if rate.bps is .Some(bps) {
+            v.row("rate-row", ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center, pad: ui.Insets.xy(0.0, 6.0) }) { mut v =>
+                let lab = v.style(ui.Style { font: ui.Font.sized(14.0, ui.FACE_REGULAR), color: .Some(p.muted) })
+                v.text("rate-lab", pad(rate_kind_name(rate.source)), lab)
+                v.space()
+                let val = v.style(ui.Style { font: ui.Font.sized(18.0, ui.FACE_TABULAR_MONO), color: .Some(p.text) })
+                v.text("rate-val", pad(format_rate(bps)), val)
+            }
+            let as_of = if rate.as_of.len() == 4 { rate.as_of.clone() } else { localized_date(rate.as_of, s.today, s.locale) }
+            draw_settings_note(mut v, "rate-source", "$source, as of $as_of. ", p.muted)
+            draw_settings_note(mut v, "rate-old", old_rate_text(rate, s.today), p.warn)
+        } else {
+            draw_settings_note(mut v, "rate-missing", "Rate unavailable. The $source publishes no rate for this country. ", p.muted)
+        }
+        draw_settings_note(mut v, "rate-checked", "Checked ${shown_timestamp(s, rate.checked_at)}. ", p.faint)
+    }
+    if s.rate_lookup is .Wanted | .Loading {
+        draw_settings_note(mut v, "rate-busy", "Looking up the current rate… ", p.muted)
+        return
+    }
+    draw_settings_note(mut v, "rate-error", lookup_error_text(s), p.warn)
+    if s.live_rates {
+        v.row("rate-actions", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+            draw_quiet_action(mut v, "rate-check", "Check again ", p, .CheckRate)
+        }
+    } else {
+        draw_settings_note(mut v, "rate-offline", "Live lookup runs in the native window. ", p.muted)
+    }
+}
+
+priv fn draw_settings_note(mut v: ui.View<Msg>, key: str, copy: str, tone: ui.Color) {
+    if copy.is_empty() { return }
+    let st = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(tone) })
+    v.text(key, copy, st)
+}
+
+priv fn draw_settings_find(s: Model, mut v: ui.View<Msg>, p: serumui.Palette, hint: str) {
+    labeled_field(mut v, "settings-find", "Find ", hint, p, s.settings_find, { move value => Msg.SettingsFind { value } })
+}
+
+priv fn draw_settings_options(mut v: ui.View<Msg>, p: serumui.Palette, empty: bool, body: |mut ui.View<Msg>| -> ()) {
+    if empty {
+        draw_settings_note(mut v, "options-empty", "Nothing matches. ", p.muted)
+        return
+    }
+    v.scroll("settings-options", ui.Box { w: .Fill, h: .Fixed { pt: 240.0 }, gap: 0.0 }) { mut v => body(mut v) }
+}
+
+priv fn draw_settings_option(mut v: ui.View<Msg>, key: str, label: str, on: bool, p: serumui.Palette, move msg: Msg) {
+    let st = v.style(ui.Style {
+        bg: .Some(if on { p.selected } else { ui.Color.clear() })
+        hover_bg: .Some(p.selected)
+        radius: 8.0
+        font: ui.Font.sized(14.0, ui.FACE_REGULAR)
+        color: .Some(if on { p.text } else { p.muted })
+        pad: ui.Insets.xy(10.0, 6.0)
+    })
+    v.button_box(key, label, .Fill, .Fixed { pt: 32.0 }, st, move msg)
+}

@@ -1,0 +1,68 @@
+/// Native-only rate lookup and device time zone detection.
+namespace blood_money
+
+struct RateAnswer {
+    country: str
+    outcome: Result<blood_money.RateQuote, blood_money.LookupError>
+}
+
+// The full FRED series is about 300 KB.
+priv const RATE_REPLY_LIMIT: u64 = 4_000_000
+
+// FRED's CDN never answers clients it does not recognize, including Blood's default agent. It answers
+// ones that say they are automated. This names the app and nothing about the user.
+priv const RATE_USER_AGENT: str = "blood-money/0.1 (bot)"
+
+/// Some proxies and VPNs answer DNS with private stand-in addresses. The hosts are fixed and HTTPS
+/// checks their certificates, so those addresses are allowed.
+fn rate_fetch_config() -> http.ClientFetchConfig {
+    http.ClientFetchConfig { allow_private_ips: true }
+}
+
+/// Asks the country's source for its latest rate. The request carries only the country code.
+fn fetch_rate(country: str) -> blood_money.RateQuote needs { http.Client } fails { blood_money.LookupError } {
+    let request = http.ClientRequest.get(blood_money.rate_url(country))
+        .with_timeout(http.ClientTimeout { connect_ms: 5000, headers_ms: 8000, total_ms: 15000, idle_ms: 8000 })
+        .with_max_response_bytes(RATE_REPLY_LIMIT)
+    request.headers.append("User-Agent", RATE_USER_AGENT) catch { _ => fail blood_money.LookupError.Unreachable }
+    let reply = http.Client.execute(request) catch { _ => fail blood_money.LookupError.Unreachable }
+    if reply.status != 200 { fail blood_money.LookupError.Unreachable }
+    let body = std.text.from_utf8_slice(reply.body) catch { std.Malformed { .. } => fail blood_money.LookupError.BadReply }
+    blood_money.parse_rate(blood_money.rate_source(country), body) catch {
+        blood_money.RateError.NoValue => fail blood_money.LookupError.NoValue
+        blood_money.RateError.Malformed => fail blood_money.LookupError.BadReply
+    }
+}
+
+/// Answers country codes until the window closes, off the UI thread.
+fn serve_rate_lookups(asked: std.sync.Channel<str>, answered: std.sync.Channel<RateAnswer>) needs { http.Client } {
+    while true {
+        let country = asked.recv() catch { std.sync.ChannelClosed { .. } => return }
+        let outcome = try fetch_rate(country)
+        let _ = answered.send(RateAnswer { country, outcome: move outcome })
+    }
+}
+
+priv fn zone_from_path(path: str) -> str {
+    let at = path.find("zoneinfo/") catch { std.NotFound { .. } => return "" }
+    path[at + 9..path.len()].clone()
+}
+
+/// The device's IANA zone name from `TZ`, `/etc/localtime`, or `/etc/timezone`. Empty when none is known.
+fn device_zone_name() -> str needs { std.sys.Env, std.sys.Fs } {
+    let found: Vec<str> = []
+    if std.sys.Env.var_non_empty("TZ") is .Some(tz) {
+        let name = if tz.starts_with(":") { tz[1..tz.len()].clone() } else { tz.clone() }
+        found.push(if name.contains("zoneinfo/") { zone_from_path(name) } else { name })
+    }
+    let link: Option<str> = try std.sys.Fs.read_link("/etc/localtime")
+    let file: Option<str> = try std.sys.Fs.resolve("/etc/localtime")
+    let named: Option<str> = try std.sys.Fs.read_text("/etc/timezone")
+    found.push(zone_from_path(link ?? ""))
+    found.push(zone_from_path(file ?? ""))
+    found.push((named ?? "").trim().clone())
+    for name in found {
+        if blood_money.zone_named(name) is .Some(zone) { return zone.name.clone() }
+    }
+    ""
+}

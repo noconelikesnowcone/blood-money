@@ -1,0 +1,67 @@
+namespace blood_money
+
+priv const BOC_SAMPLE: str = r#"{"terms":{"url":"https://www.bankofcanada.ca/terms/"},"seriesDetail":{"V80691311":{"label":"Prime rate","dimension":{"key":"d","name":"Date"}}},"observations":[{"d":"2026-12-30","V80691311":{"v":"4.95"}}]}"#
+
+priv const BRAZIL_SAMPLE: str = r#"[{"page":1,"pages":1,"per_page":50,"total":1,"sourceid":null,"lastupdated":"2026-12-16"},[{"indicator":{"id":"FR.INR.LEND","value":"Lending interest rate (%)"},"country":{"id":"BR","value":"Brazil"},"countryiso3code":"BRA","date":"2025","value":45.3333333333333,"obs_status":"","decimal":1}]]"#
+
+test "a rate shows as absolute or against the benchmark" {
+    assert display_rate(2499, .Some(725), .Absolute) == "24.99%"
+    assert display_rate(2499, .Some(725), .Relative) == "prime + 17.74%"
+    assert display_rate(425, .Some(725), .Relative) == "prime − 3.00%"
+    assert display_rate(725, .Some(725), .Relative) == "prime"
+    assert display_rate(0, .Some(5), .Relative) == "prime − 0.05%"
+}
+
+test "a rate without a benchmark stays absolute" {
+    assert display_rate(2499, .None, .Relative) == "24.99%"
+    assert display_rate(450, .None, .Absolute) == "4.50%"
+    assert display_rate(5, .None, .Relative) == "0.05%"
+}
+
+test "FRED CSV gives the newest day that has a value" {
+    let quote = parse_fred_csv("observation_date,DPRIME\n1955-08-04,3.25\n2026-12-10,7.25\n2026-12-14,7.25\n2026-12-15,\n2026-12-16,.\n")?
+    assert quote.bps == 725
+    assert quote.as_of == "2026-12-14"
+    let crlf = parse_fred_csv("observation_date,DPRIME\r\n2026-12-09,7.00\r\n")?
+    assert crlf.bps == 700
+}
+
+test "FRED replies without a usable value are told apart" {
+    assert (try parse_fred_csv("observation_date,DPRIME\n2026-12-15,.\n")) == .Err(.NoValue)
+    assert (try parse_fred_csv("<html>Service unavailable</html>")) == .Err(.Malformed)
+    assert (try parse_fred_csv("")) == .Err(.Malformed)
+    assert (try parse_fred_csv("observation_date,DPRIME\n2026-12-15,abc\n")) == .Err(.Malformed)
+}
+
+test "Bank of Canada JSON gives the newest prime rate" {
+    let quote = parse_bank_of_canada(BOC_SAMPLE)?
+    assert quote.bps == 495
+    assert quote.as_of == "2026-12-30"
+    assert (try parse_bank_of_canada(r#"{"observations":[]}"#)) == .Err(.NoValue)
+    assert (try parse_bank_of_canada(r#"{"message":"Series not found"}"#)) == .Err(.Malformed)
+    assert (try parse_bank_of_canada("not json")) == .Err(.Malformed)
+}
+
+test "World Bank JSON gives the latest lending rate" {
+    let quote = parse_world_bank(BRAZIL_SAMPLE)?
+    assert quote.bps == 4533
+    assert quote.as_of == "2025"
+}
+
+test "World Bank replies without a rate are told apart from bad replies" {
+    let none = r#"[{"page":0,"pages":0,"per_page":0,"total":0,"sourceid":null,"lastupdated":null},null]"#
+    assert (try parse_world_bank(none)) == .Err(.NoValue)
+    let blank = r#"[{"page":1},[{"date":"2025","value":null}]]"#
+    assert (try parse_world_bank(blank)) == .Err(.NoValue)
+    let unknown = r#"[{"message":[{"id":"120","key":"Invalid value","value":"The provided parameter value is not valid"}]}]"#
+    assert (try parse_world_bank(unknown)) == .Err(.NoValue)
+    let broken = r#"[{"message":[{"id":"175","key":"Invalid format","value":"The indicator was not found."}]}]"#
+    assert (try parse_world_bank(broken)) == .Err(.Malformed)
+    assert (try parse_world_bank("[")) == .Err(.Malformed)
+}
+
+test "lookup addresses carry nothing but the country code" {
+    assert rate_url("US") == "https://fred.stlouisfed.org/graph/fredgraph.csv?id=DPRIME"
+    assert rate_url("CA") == "https://www.bankofcanada.ca/valet/observations/V80691311/json?recent=1"
+    assert rate_url("BR") == "https://api.worldbank.org/v2/country/BR/indicator/FR.INR.LEND?format=json&mrnev=1"
+}

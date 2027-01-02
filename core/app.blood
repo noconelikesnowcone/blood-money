@@ -1,5 +1,8 @@
-/// Blood Money screens: overview, ledger, accounts, and notes.
+/// Blood Money screens: overview, ledger, accounts, and notes. Settings is in `settings.blood`.
 namespace blood_money
+
+@derive(Copy, Eq)
+pub enum TermsField { Rate, Limit, Minimum }
 
 @derive(Eq)
 pub enum Msg {
@@ -55,8 +58,27 @@ pub enum Msg {
     ToggleFrom
     ToggleTo
     ToggleSidebar
+    PickAccount { id: i64 }
+    AllEntries
     PickRow { ix: u64 }
     FocusMoney
+    Rate { value: str }
+    PickPad { terms: bool }
+    TermsDigit { digit: u64 }
+    TermsDot
+    TermsBack
+    EditTerms { id: i64, field: TermsField }
+    SaveTerms
+    CloseTerms
+    EntryRate { value: str }
+    ToggleCountryPicker
+    ToggleZonePicker
+    SettingsFind { value: str }
+    PickCountry { code: str }
+    PickZone { name: str }
+    PickRateDisplay { display: RateDisplay }
+    CheckRate
+    PollRate
 }
 
 pub struct Model {
@@ -91,6 +113,8 @@ pub struct Model {
     pub market_dialog: bool = false
     pub sidebar_open: bool = true
     pub selected_row: u64 = 0
+    pub picked_account: i64 = 0
+    pub ledger_account: i64 = 0
     pub cal: str = "2026-12-01"
     pub edit_id: i64 = 0
     pub status_ix: u64 = 0
@@ -100,6 +124,24 @@ pub struct Model {
     pub from_open: bool = false
     pub to_open: bool = false
     pub locale: str = "en-US"
+    pub rate: str = ""
+    pub terms_amount: str = ""
+    pub terms_pad: bool = false
+    pub terms_replace: bool = false
+    pub terms_dialog: bool = false
+    pub terms_id: i64 = 0
+    pub terms_field: TermsField = .Rate
+    pub entry_rate: str = ""
+    pub entry_card: i64 = 0
+    pub prefs: Settings = Settings {}
+    pub prefs_dirty: bool = false
+    pub zone: Zone = utc_zone()
+    pub device_zone: str = ""
+    pub now_unix: i64 = 0
+    pub live_rates: bool = false
+    pub rate_lookup: RateLookup = .Idle
+    pub settings_picker: SettingsPicker = .Closed
+    pub settings_find: str = ""
 }
 
 priv fn open_notes(move text: str) -> (Option<ui.SharedDocument>, Option<ui.authority.Owner>) {
@@ -328,6 +370,8 @@ pub fn draw(s: Model, mut v: ui.View<Msg>) {
             draw_entry_dialog(s, mut v, p)
         } else if s.market_dialog {
             draw_market_dialog(s, mut v, p)
+        } else if s.terms_dialog {
+            draw_terms_dialog(s, mut v, p)
         }
     }
 }
@@ -352,11 +396,12 @@ priv fn draw_live_studio(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
         v.col("studio-main", ui.Box { w: .Fill, h: .Fill, gap: 12.0, pad: ui.Insets.xy(18.0, 8.0) }) { mut v =>
             draw_live_studio_header(s, mut v, p)
             draw_notices(s, mut v, p)
-            v.scroll("studio-body-${s.tab}", ui.Box { h: .Fill, gap: 18.0 }) { mut v =>
+            v.scroll("studio-body-${s.tab}-${s.ledger_account}", ui.Box { h: .Fill, gap: 18.0 }) { mut v =>
                 match s.tab {
                     1 => draw_ledger(s, mut v, p)
                     2 => draw_accounts(s, mut v, p)
                     3 => draw_notes(s, mut v, p)
+                    4 => draw_settings(s, mut v, p)
                     _ => draw_live_studio_overview(s, mut v, p)
                 }
             }
@@ -377,8 +422,8 @@ priv fn draw_live_studio_rail(s: Model, mut v: ui.View<Msg>, p: serumui.Palette,
                 v.text("rail-brand", "Blood Money ", brand_st)
             }
         }
-        let labels = ["Overview ", "Ledger ", "Accounts ", "Notes "]
-        for i in 0..4 {
+        let labels = ["Overview ", "Ledger ", "Accounts ", "Notes ", "Settings "]
+        for i in 0..5 {
             draw_rail_item(mut v, "rail-${i}", if s.sidebar_open { labels[i] } else { "${i + 1} " }, s.tab == i, p, .Tab { ix: i })
         }
     }
@@ -452,26 +497,27 @@ priv fn draw_live_desk(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
         draw_desk_tabs(s, mut v, p)
     }
     draw_notices(s, mut v, p)
-    v.scroll("desk-body-${s.tab}", ui.Box { h: .Fill, gap: 18.0 }) { mut v =>
+    v.scroll("desk-body-${s.tab}-${s.ledger_account}", ui.Box { h: .Fill, gap: 18.0 }) { mut v =>
         match s.tab {
             1 => draw_ledger(s, mut v, p)
             2 => draw_accounts(s, mut v, p)
             3 => draw_notes(s, mut v, p)
+            4 => draw_settings(s, mut v, p)
             _ => draw_live_desk_overview(s, mut v, p)
         }
     }
-    v.row("desk-dock", ui.Box { w: .Fill, h: .Hug, gap: 4.0, align: .Center }) { mut v =>
-        let labels = ["Overview ", "Ledger ", "Accounts ", "Notes "]
-        for i in 0..4 {
-            draw_rail_item(mut v, "desk-tab-${i}", labels[i], s.tab == i, p, .Tab { ix: i })
+    v.row("desk-dock", ui.Box { w: .Fill, h: .Hug, gap: 2.0, align: .Center }) { mut v =>
+        let labels = ["Overview ", "Ledger ", "Accounts ", "Notes ", "Settings "]
+        for i in 0..5 {
+            draw_dock_item(mut v, "desk-tab-${i}", labels[i], s.tab == i, p, .Tab { ix: i })
         }
     }
 }
 
 priv fn draw_desk_tabs(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
     v.row("desk-nav", ui.Box { w: .Fill, h: .Hug, gap: 4.0, align: .Center }) { mut v =>
-        let labels = ["Overview ", "Ledger ", "Accounts ", "Notes "]
-        for i in 0..4 {
+        let labels = ["Overview ", "Ledger ", "Accounts ", "Notes ", "Settings "]
+        for i in 0..5 {
             draw_rail_item(mut v, "desk-nav-${i}", labels[i], s.tab == i, p, .Tab { ix: i })
         }
     }
@@ -500,6 +546,7 @@ priv fn tab_title(tab: u64) -> str {
         1 => "Ledger "
         2 => "Accounts "
         3 => "Notes "
+        4 => "Settings "
         _ => "Overview "
     }
 }
@@ -570,9 +617,129 @@ priv fn draw_account_summary(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) 
         } else {
             for i in 0..s.ledger.accounts.len() {
                 let a = s.ledger.accounts[i].clone()
-                draw_amount_row(mut v, "acct-sum-${i}", pad(a.name), pad(format_cents(account_balance(s.ledger, a.id))), p.text, p)
+                draw_account_summary_row(s, mut v, "acct-sum-${i}", a, p)
             }
         }
+    }
+}
+
+priv fn draw_account_summary_row(s: Model, mut v: ui.View<Msg>, key: str, a: Account, p: serumui.Palette) {
+    v.row(key, ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center, pad: ui.Insets.xy(0.0, 8.0) }) { mut v =>
+        v.col("copy", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+            v.row("name-line", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                let name_st = v.style(ui.Style { font: ui.Font.sized(14.0, ui.FACE_REGULAR), color: .Some(p.text) })
+                v.text("t", pad(a.name), name_st)
+                draw_account_marks(s, mut v, a, p)
+            }
+            let used = utilization_text(s.ledger, a.id)
+            if !used.is_empty() {
+                let used_st = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(p.muted) })
+                v.text("used", pad(used), used_st)
+            }
+        }
+        let amt_st = v.style(ui.Style { font: ui.Font.sized(14.0, ui.FACE_TABULAR_MONO), color: .Some(p.text) })
+        v.text("amt", pad(format_cents(account_balance(s.ledger, a.id))), amt_st)
+    }
+}
+
+/// Every account and entry rate on screen goes through here. Edit fields take the stored percent.
+pub fn rate_text(s: Model, bps: i64) -> str {
+    shown_rate(s, bps)
+}
+
+/// `32% used`, or empty when the account has no limit. Debt past the limit always reads above 100%.
+pub fn utilization_text(ledger: Ledger, id: i64) -> str {
+    let .Some(bps) = credit_utilization_bps(ledger, id) else { return "" }
+    let pct = if credit_over_limit(ledger, id) { std.num.max((bps + 99) / 100, 101) } else { bps / 100 }
+    "${pct}% used"
+}
+
+/// The saved terms under an account's kind, such as `24.99% · Limit $5,000.00 · 32% used`.
+pub fn account_terms(s: Model, a: Account) -> str {
+    let parts: Vec<str> = []
+    if has_rate(a) { parts.push(rate_text(s, a.interest_bps)) }
+    if a.kind is .Savings && has_min_balance(a) { parts.push("Min ${format_cents(a.min_balance_cents)}") }
+    if is_credit(a.kind) && a.limit_cents > 0 {
+        parts.push("Limit ${format_cents(a.limit_cents)}")
+        parts.push(utilization_text(s.ledger, a.id))
+    }
+    std.text.join(parts, " · ")
+}
+
+pub fn is_lowest_rate(ledger: Ledger, a: Account) -> bool {
+    is_credit(a.kind) && has_rate(a) && lowest_credit_rate_bps(ledger) == .Some(a.interest_bps)
+}
+
+pub fn is_highest_rate(ledger: Ledger, a: Account) -> bool {
+    a.kind is .Savings && has_rate(a) && highest_savings_rate_bps(ledger) == .Some(a.interest_bps)
+}
+
+priv fn draw_account_marks(s: Model, mut v: ui.View<Msg>, a: Account, p: serumui.Palette) {
+    let quiet = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_MEDIUM), color: .Some(p.link) })
+    if credit_over_limit(s.ledger, a.id) {
+        let warn = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_MEDIUM), color: .Some(p.warn) })
+        v.text("over-limit", "Over limit ", warn)
+    }
+    if is_lowest_rate(s.ledger, a) { v.text("lowest-rate", "Lowest rate ", quiet) }
+    if is_highest_rate(s.ledger, a) { v.text("highest-rate", "Highest rate ", quiet) }
+}
+
+priv fn draw_account_details(s: Model, mut v: ui.View<Msg>, a: Account, p: serumui.Palette, marks: bool) {
+    v.row("kind-line", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+        let kind_st = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(p.muted) })
+        v.text("kind", pad(kind_label(a.kind)), kind_st)
+        if marks { draw_account_marks(s, mut v, a, p) }
+    }
+    draw_account_terms(s, mut v, a, p)
+}
+
+priv fn draw_account_terms(s: Model, mut v: ui.View<Msg>, a: Account, p: serumui.Palette) {
+    if !takes_terms(a.kind) { return }
+    v.row("terms", ui.Box { w: .Fill, h: .Hug, gap: 4.0, align: .Center }) { mut v =>
+        let terms = account_terms(s, a)
+        if !terms.is_empty() {
+            let st = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(p.muted) })
+            v.text("saved", pad(terms), st)
+        }
+        if !has_rate(a) { draw_quiet_action(mut v, "set-rate", "Set rate ", p, .EditTerms { id: a.id, field: .Rate }) }
+        let amount = terms_amount_field(a.kind)
+        if !terms_saved(a, amount) {
+            draw_quiet_action(mut v, "set-amount", terms_action(a, amount), p, .EditTerms { id: a.id, field: amount })
+        }
+    }
+}
+
+priv fn takes_terms(kind: AccountKind) -> bool {
+    kind is .Savings | .Credit
+}
+
+priv fn terms_amount_field(kind: AccountKind) -> TermsField {
+    if is_credit(kind) { .Limit } else { .Minimum }
+}
+
+priv fn terms_saved(a: Account, field: TermsField) -> bool {
+    match field {
+        .Rate => has_rate(a)
+        .Limit => a.limit_cents > 0
+        .Minimum => has_min_balance(a)
+    }
+}
+
+priv fn terms_action(a: Account, field: TermsField) -> str {
+    let verb = if terms_saved(a, field) { "Update" } else { "Set" }
+    match field {
+        .Rate => "${verb} rate "
+        .Limit => "${verb} limit "
+        // The browser sizes labels by letter count, so this many wide letters need extra room.
+        .Minimum => "${verb} minimum     "
+    }
+}
+
+priv fn terms_label(field: TermsField) -> str {
+    match field {
+        .Rate => "Interest rate "
+        .Limit => "Credit limit "
+        .Minimum => "Minimum balance "
     }
 }
 
@@ -581,14 +748,26 @@ priv fn draw_ledger(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
         draw_empty_line(mut v, "need-acct", "Add an account first. ", p, .OpenAccountDialog, "Add account ")
         return
     }
-    if s.ledger.entries.is_empty() {
-        draw_empty_line(mut v, "empty-ledger", "No entries yet. ", p, .OpenEntryDialog, "Add entry ")
+    let filtered = s.ledger_account != 0
+    if filtered {
+        v.row("ledger-head", ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
+            let name_st = v.style(ui.Style { font: ui.Font.sized(15.0, ui.FACE_SEMIBOLD), color: .Some(p.text) })
+            v.row("account", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                v.text("name", pad(account_name(s.ledger, s.ledger_account)), name_st)
+            }
+            draw_quiet_action(mut v, "all-entries", "All entries ", p, .AllEntries)
+        }
+    }
+    let entries = if filtered { account_entries(s.ledger, s.ledger_account) } else { s.ledger.entries.clone() }
+    if entries.is_empty() {
+        let copy = if filtered { "No entries for this account yet. " } else { "No entries yet. " }
+        draw_empty_line(mut v, "empty-ledger", copy, p, .OpenEntryDialog, "Add entry ")
         return
     }
     v.col("ledger-list", ui.Box { w: .Fill, h: .Hug, gap: 0.0 }) { mut v =>
-        let n = s.ledger.entries.len()
+        let n = entries.len()
         for i in 0..n {
-            let e = s.ledger.entries[n - 1 - i].clone()
+            let e = entries[n - 1 - i].clone()
             draw_ledger_row(s, mut v, e, i, p)
         }
     }
@@ -620,7 +799,7 @@ priv fn draw_ledger_row(s: Model, mut v: ui.View<Msg>, e: Entry, ix: u64, p: ser
                     }
                 }
                 let meta = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(p.muted) })
-                v.text("meta", ledger_meta(s.ledger, e), meta)
+                v.text("meta", ledger_meta(s, e), meta)
             }
             let amt = v.style(ui.Style {
                 font: ui.Font.sized(16.0, ui.FACE_TABULAR_MONO)
@@ -643,13 +822,15 @@ priv fn draw_ledger_row(s: Model, mut v: ui.View<Msg>, e: Entry, ix: u64, p: ser
     }
 }
 
-priv fn ledger_meta(ledger: Ledger, e: Entry) -> str {
+pub fn ledger_meta(s: Model, e: Entry) -> str {
     let date = e.occurred_on.clone()
-    match e.kind {
-        .Transfer => "${date} · ${account_name(ledger, e.account_id)} to ${account_name(ledger, e.to_account_id)} "
+    let out = match e.kind {
+        .Transfer => "${date} · ${account_name(s.ledger, e.account_id)} to ${account_name(s.ledger, e.to_account_id)} "
         .Spend => "${date} · ${if e.category.is_empty() { "Spend" } else { e.category }} "
         .Income => "${date} · ${if e.category.is_empty() { "Income" } else { e.category }} "
     }
+    if entry_rate_bps(s.ledger, e) is .Some(bps) { out.push("· ${rate_text(s, bps)} ") }
+    out
 }
 
 priv fn entry_amount_color(e: Entry, p: serumui.Palette) -> ui.Color {
@@ -680,27 +861,56 @@ priv fn draw_accounts(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
                 pad: ui.Insets.xy(8.0, 8.0)
             })
             v.col("acct-row-${i}", ui.Box { w: .Fill, h: .Hug, gap: 6.0, style: row_st }) { mut v =>
-                v.row("body", ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
-                    v.col("copy", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
-                        let name_st = v.style(ui.Style { font: ui.Font.sized(15.0, ui.FACE_MEDIUM), color: .Some(p.text) })
-                        v.text("name", pad(a.name), name_st)
-                        let kind_st = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(p.muted) })
-                        v.text("kind", pad(kind_label(a.kind)), kind_st)
+                v.col("body", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+                    // A phone has no room for the details beside the sparkline, so they get their own lines.
+                    let narrow = phone(v)
+                    v.row("head", ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
+                        v.col("copy", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+                            v.row("name-line", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                                let name_st = v.style(ui.Style { font: ui.Font.sized(15.0, ui.FACE_MEDIUM), color: .Some(p.text) })
+                                v.text("name", pad(a.name), name_st)
+                                if !narrow { draw_account_marks(s, mut v, a, p) }
+                            }
+                            if !narrow { draw_account_details(s, mut v, a, p, false) }
+                        }
+                        draw_balance_sparkline(s, mut v, a.id, p)
+                        let amt = v.style(ui.Style { font: ui.Font.sized(16.0, ui.FACE_TABULAR_MONO), color: .Some(p.text) })
+                        v.text("amt", pad(format_cents(account_balance(s.ledger, a.id))), amt)
                     }
-                    let amt = v.style(ui.Style { font: ui.Font.sized(16.0, ui.FACE_TABULAR_MONO), color: .Some(p.text) })
-                    v.text("amt", pad(format_cents(account_balance(s.ledger, a.id))), amt)
+                    if narrow { draw_account_details(s, mut v, a, p, true) }
                 }
-                v.on_click(.PickRow { ix: i })
+                v.on_click(.PickAccount { id: a.id })
                 if selected && is_investment(a.kind) {
                     draw_quiet_action(mut v, "pick-mkt", "Update value ", p, .PickInvestment { id: a.id })
+                }
+                if selected && takes_terms(a.kind) {
+                    v.row("terms-actions", ui.Box { h: .Hug, gap: 12.0, align: .Center }) { mut v =>
+                        for field in [TermsField.Rate, terms_amount_field(a.kind)] {
+                            if !terms_saved(a, field) { continue }
+                            let key = if field is .Rate { "edit-rate" } else { "edit-amount" }
+                            draw_quiet_action(mut v, key, terms_action(a, field), p, .EditTerms { id: a.id, field })
+                        }
+                    }
                 }
             }
         }
     }
 }
 
+priv fn draw_balance_sparkline(s: Model, mut v: ui.View<Msg>, id: i64, p: serumui.Palette) {
+    let series = account_balance_series(s.ledger, id, s.today)
+    let low = series[0]
+    for cents in series { low = std.num.min(low, cents) }
+    // f32 loses cents on large balances, so plot each day's distance from the lowest one.
+    let values: Vec<f32> = []
+    for cents in series { values.push((cents - low).to_f32()) }
+    let quiet = serumui.Palette { accent: p.muted, ..p }
+    serumui.components.sparkline(mut v, "spark", values, if phone(v) { 60.0 } else { 90.0 }, 24.0, quiet)
+}
+
 priv fn draw_account_dialog(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
-    let opening_label = if is_investment(kind_from_ix(s.account_kind_ix)) { "Market value " } else if is_credit(kind_from_ix(s.account_kind_ix)) { "Opening debt " } else { "Opening balance " }
+    let kind = kind_from_ix(s.account_kind_ix)
+    let opening_label = if is_investment(kind) { "Market value " } else if is_credit(kind) { "Opening debt " } else if is_gift_card(kind) { "Stored amount " } else { "Opening balance " }
     serumui.components.sheet(mut v, "acct-sheet", "Add account ", p, { mut v =>
         if !s.error.is_empty() {
             let err = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_MEDIUM), color: .Some(p.danger) })
@@ -714,7 +924,17 @@ priv fn draw_account_dialog(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
                 draw_chip(mut v, "kind-${i}", kinds[i], s.account_kind_ix == i, p, .AccountKind { ix: i })
             }
         }
-        draw_pad(mut v, "opening", opening_label, s.opening, p, .Opening)
+        if takes_terms(kind) {
+            draw_rate_field(mut v, "acct-rate", p, s.rate, { move value => Msg.Rate { value } })
+            v.row("acct-amounts", ui.Box { w: .Fill, h: .Hug, gap: 12.0, pad: ui.Insets.xy(0.0, 6.0) }) { mut v =>
+                draw_pad_choice(mut v, "opening", opening_label, money_pad_display(s.opening), !s.terms_pad, p, .Opening)
+                let amount = if s.terms_amount.is_empty() { "Required" } else { money_pad_display(s.terms_amount) }
+                draw_pad_choice(mut v, "terms", terms_label(terms_amount_field(kind)), amount, s.terms_pad, p, .Terms)
+            }
+            draw_pad_keys(mut v, "acct", p, if s.terms_pad { .Terms } else { .Opening })
+        } else {
+            draw_pad(mut v, "opening", opening_label, s.opening, p, .Opening)
+        }
         v.row("acct-actions", ui.Box { h: .Hug, gap: 12.0, align: .Center }) { mut v =>
             draw_strong_action(mut v, "save-acct", "Add account ", p, .SaveAccount)
             draw_quiet_action(mut v, "cancel-acct", "Cancel ", p, .CloseAccountDialog)
@@ -764,6 +984,9 @@ priv fn draw_entry_dialog(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
             if entry_from_ix(s.kind_ix) is .Transfer {
                 draw_account_dropdown(s, mut v, p, true)
             }
+            if s.entry_card != 0 {
+                draw_rate_field(mut v, "entry-rate", p, s.entry_rate, { move value => Msg.EntryRate { value } })
+            }
             draw_live_date_picker(s, mut v, p)
             labeled_field(mut v, "note", "Note ", "Optional ", p, s.note, { move value => Msg.Note { value } })
         }
@@ -785,6 +1008,32 @@ priv fn draw_market_dialog(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
             draw_quiet_action(mut v, "cancel-mkt", "Cancel ", p, .CloseMarket)
         }
     }, .CloseMarket)
+}
+
+priv fn draw_terms_dialog(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
+    let .Some(a) = account_by_id(s.ledger, s.terms_id) else { return }
+    let action = terms_action(a, s.terms_field)
+    serumui.components.sheet(mut v, "terms-sheet", action, p, { mut v =>
+        if !s.error.is_empty() {
+            let err = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_MEDIUM), color: .Some(p.danger) })
+            v.text("terms-error", pad(s.error), err)
+        }
+        let hint = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: .Some(p.muted) })
+        v.text("terms-name", pad(a.name), hint)
+        if s.terms_field is .Rate {
+            draw_rate_field(mut v, "terms-rate", p, s.rate, { move value => Msg.Rate { value } })
+            if is_credit(a.kind) && has_rate(a) {
+                let note = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(p.faint) })
+                v.text("terms-note", "New entries use this rate. Saved entries keep theirs. ", note)
+            }
+        } else {
+            draw_pad(mut v, "terms", terms_label(s.terms_field), s.terms_amount, p, .Terms)
+        }
+        v.row("terms-save", ui.Box { h: .Hug, gap: 12.0, align: .Center }) { mut v =>
+            draw_strong_action(mut v, "save-terms", action, p, .SaveTerms)
+            draw_quiet_action(mut v, "cancel-terms", "Cancel ", p, .CloseTerms)
+        }
+    }, .CloseTerms)
 }
 
 priv fn draw_amount_field(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
@@ -862,7 +1111,7 @@ priv fn draw_live_day_strip(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
 }
 
 @derive(Copy, Eq)
-priv enum PadKind { Amount, Opening, Market }
+priv enum PadKind { Amount, Opening, Market, Terms }
 
 priv fn draw_pad(mut v: ui.View<Msg>, key: str, label: str, value: str, p: serumui.Palette, kind: PadKind) {
     section_label(mut v, "${key}-lab", label, p)
@@ -873,6 +1122,27 @@ priv fn draw_pad(mut v: ui.View<Msg>, key: str, label: str, value: str, p: serum
     })
     v.button_box("${key}-readout", pad(money_pad_display(value)), .Fill, .Fixed { pt: 36.0 }, readout_st, .FocusMoney)
     bind_pad_on_keys(mut v, kind)
+    draw_pad_keys(mut v, key, p, kind)
+}
+
+/// One of two amounts that share a pad. The chosen one takes the digits.
+priv fn draw_pad_choice(mut v: ui.View<Msg>, key: str, label: str, value: str, on: bool, p: serumui.Palette, kind: PadKind) {
+    v.col("${key}-choice", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+        section_label(mut v, "${key}-lab", label, p)
+        let st = v.style(ui.Style {
+            font: ui.Font.aligned(22.0, ui.FACE_TABULAR_MONO, .Left)
+            color: .Some(if on { p.text } else { p.muted })
+            bg: .Some(if on { p.selected } else { ui.Color.clear() })
+            hover_bg: .Some(p.selected)
+            radius: 8.0
+            pad: ui.Insets.xy(8.0, 4.0)
+        })
+        v.button_box("${key}-readout", pad(value), .Fill, .Fixed { pt: 36.0 }, st, .PickPad { terms: kind is .Terms })
+        if on { bind_pad_on_keys(mut v, kind) }
+    }
+}
+
+priv fn draw_pad_keys(mut v: ui.View<Msg>, key: str, p: serumui.Palette, kind: PadKind) {
     bind_pad_keys(mut v, kind)
     v.col("${key}-pad", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
         let keys = ["1 ", "2 ", "3 ", "4 ", "5 ", "6 ", "7 ", "8 ", "9 ", ". ", "0 ", "⌫ "]
@@ -894,12 +1164,14 @@ priv fn pad_key_msg(kind: PadKind, ix: u64) -> Msg {
             .Amount => .AmountDot
             .Opening => .OpeningDot
             .Market => .MarketDot
+            .Terms => .TermsDot
         }
     } else if ix == 11 {
         match kind {
             .Amount => .AmountBack
             .Opening => .OpeningBack
             .Market => .MarketBack
+            .Terms => .TermsBack
         }
     } else {
         let digit = if ix == 10 { 0 } else { ix + 1 }
@@ -931,6 +1203,10 @@ priv fn bind_pad_on_keys(mut v: ui.View<Msg>, kind: PadKind) {
             v.on_key(.Char { ch: 46 }, ui.Mods {}, .MarketDot)
             v.on_key(.Backspace, ui.Mods {}, .MarketBack)
         }
+        .Terms => {
+            v.on_key(.Char { ch: 46 }, ui.Mods {}, .TermsDot)
+            v.on_key(.Backspace, ui.Mods {}, .TermsBack)
+        }
     }
 }
 
@@ -958,6 +1234,10 @@ priv fn bind_pad_keys(mut v: ui.View<Msg>, kind: PadKind) {
             v.key(.Char { ch: 46 }, ui.Mods {}, .MarketDot)
             v.key(.Backspace, ui.Mods {}, .MarketBack)
         }
+        .Terms => {
+            v.key(.Char { ch: 46 }, ui.Mods {}, .TermsDot)
+            v.key(.Backspace, ui.Mods {}, .TermsBack)
+        }
     }
 }
 
@@ -966,6 +1246,7 @@ priv fn live_pad_digit_msg(kind: PadKind, digit: u64) -> Msg {
         .Amount => .AmountDigit { digit }
         .Opening => .OpeningDigit { digit }
         .Market => .MarketDigit { digit }
+        .Terms => .TermsDigit { digit }
     }
 }
 
@@ -1052,6 +1333,21 @@ priv fn labeled_field(mut v: ui.View<Msg>, key: str, label: str, hint: str, p: s
     }
 }
 
+priv fn draw_rate_field(mut v: ui.View<Msg>, key: str, p: serumui.Palette, value: str, send: |move str| -> Msg) {
+    let field_st = v.style(ui.Style {
+        bg: .Some(ui.Color.clear())
+        color: .Some(p.text)
+        font: ui.Font.sized(14.0, ui.FACE_REGULAR)
+        pad: ui.Insets.xy(0.0, 2.0)
+    })
+    v.row("${key}-row", ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center, pad: ui.Insets.xy(0.0, 6.0) }) { mut v =>
+        let lab = v.style(ui.Style { font: ui.Font.sized(14.0, ui.FACE_REGULAR), color: .Some(p.muted) })
+        v.text("${key}-label", "Interest rate ", lab)
+        v.field(key, "Percent, such as 4.50 ", value, ui.FieldSpec { style: field_st }, send)
+        v.text("${key}-unit", "% ", lab)
+    }
+}
+
 priv fn section_label(mut v: ui.View<Msg>, key: str, label: str, p: serumui.Palette) {
     let st = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_MEDIUM), color: .Some(p.faint) })
     v.text(key, label, st)
@@ -1135,6 +1431,19 @@ priv fn draw_rail_item(mut v: ui.View<Msg>, key: str, label: str, on: bool, p: s
     v.button_box(key, label, .Fill, .Fixed { pt: 32.0 }, st, move msg)
 }
 
+/// A rail item drawn tighter, so five labels fit across a phone.
+priv fn draw_dock_item(mut v: ui.View<Msg>, key: str, label: str, on: bool, p: serumui.Palette, move msg: Msg) {
+    let st = v.style(ui.Style {
+        bg: .Some(if on { p.selected } else { ui.Color.clear() })
+        hover_bg: .Some(p.selected)
+        color: .Some(if on { p.text } else { p.muted })
+        font: ui.Font.aligned(12.0, if on { ui.FACE_SEMIBOLD } else { ui.FACE_MEDIUM }, .Center)
+        radius: 8.0
+        pad: ui.Insets.xy(2.0, 6.0)
+    })
+    v.button_box(key, label, .Fill, .Fixed { pt: 32.0 }, st, move msg)
+}
+
 priv fn draw_quiet_action(mut v: ui.View<Msg>, key: str, label: str, p: serumui.Palette, move msg: Msg) {
     let st = v.style(ui.Style {
         bg: .Some(ui.Color.clear())
@@ -1180,11 +1489,15 @@ priv fn signed_amount(e: Entry) -> str {
 
 pub fn apply(mut s: Model, move msg: Msg) {
     s.error = ""
+    let last_picked = s.picked_account
+    s.picked_account = 0
     match move msg {
         .Tab { ix } => {
             s.tab = ix
+            s.ledger_account = 0
             s.selected_row = 0
             s.void_armed = 0
+            close_settings_picker(mut s)
         }
         .Kind { ix } => {
             s.kind_ix = ix
@@ -1192,6 +1505,7 @@ pub fn apply(mut s: Model, move msg: Msg) {
                 s.to_ix = other_account_ix(s, s.account_ix)
             }
             close_entry_overlays(mut s)
+            sync_entry_rate(mut s)
         }
         .Status { ix } => {
             s.status_ix = ix
@@ -1199,7 +1513,10 @@ pub fn apply(mut s: Model, move msg: Msg) {
         }
         .Account { ix } => pick_from_account(mut s, ix)
         .ToAccount { ix } => pick_to_account(mut s, ix)
-        .AccountKind { ix } => s.account_kind_ix = ix
+        .AccountKind { ix } => {
+            if ix != s.account_kind_ix { clear_terms_draft(mut s) }
+            s.account_kind_ix = ix
+        }
         .Amount { value } => {
             begin_amount_edit(mut s)
             s.amount = money_pad_typed(value)
@@ -1308,17 +1625,59 @@ pub fn apply(mut s: Model, move msg: Msg) {
             s.date_picker_open = false
         }
         .ToggleSidebar => s.sidebar_open = !s.sidebar_open
+        .PickAccount { id } => {
+            if id == last_picked {
+                show_ledger(mut s, id)
+            } else {
+                s.selected_row = account_ix(s.ledger, id)
+                s.picked_account = id
+            }
+        }
+        .AllEntries => show_ledger(mut s, 0)
         .PickRow { ix } => {
             s.selected_row = ix
             s.void_armed = 0
         }
         .FocusMoney => {}
+        .Rate { value } => s.rate = money_pad_typed(value)
+        .PickPad { terms } => s.terms_pad = terms
+        .TermsDigit { digit } => {
+            begin_terms_edit(mut s)
+            s.terms_amount = money_pad_digit(s.terms_amount, digit)
+        }
+        .TermsDot => {
+            begin_terms_edit(mut s)
+            s.terms_amount = money_pad_dot(s.terms_amount)
+        }
+        .TermsBack => {
+            begin_terms_edit(mut s)
+            s.terms_amount = money_pad_back(s.terms_amount)
+        }
+        .EditTerms { id, field } => open_terms_dialog(mut s, id, field)
+        .SaveTerms => save_terms(mut s)
+        .CloseTerms => close_terms_dialog(mut s)
+        .EntryRate { value } => {
+            s.entry_rate = money_pad_typed(value)
+            close_entry_overlays(mut s)
+        }
+        .ToggleCountryPicker => toggle_settings_picker(mut s, .Country)
+        .ToggleZonePicker => toggle_settings_picker(mut s, .Zone)
+        .SettingsFind { value } => s.settings_find = value
+        .PickCountry { code } => pick_country(mut s, code)
+        .PickZone { name } => pick_zone(mut s, name)
+        .PickRateDisplay { display } => pick_rate_display(mut s, display)
+        .CheckRate => want_rate(mut s)
+        // The native window handles this one, because only it can have a lookup running.
+        .PollRate => {}
         .Void { id } => {
             if void_entry(mut s.ledger, id) {
                 s.sample = false
                 s.dirty = true
                 s.void_armed = 0
                 s.status = "Entry voided."
+            } else if void_overdraws_gift_card(s.ledger, id) {
+                s.void_armed = 0
+                s.error = ledger_error_text(.GiftCardShort)
             }
         }
         .SaveAccount => save_account(mut s)
@@ -1327,6 +1686,13 @@ pub fn apply(mut s: Model, move msg: Msg) {
             save_entry(mut s)
         }
     }
+}
+
+priv fn show_ledger(mut s: Model, account: i64) {
+    s.tab = 1
+    s.ledger_account = account
+    s.selected_row = 0
+    s.void_armed = 0
 }
 
 priv fn shift_strip(mut s: Model, delta: i64) {
@@ -1348,6 +1714,115 @@ priv fn begin_amount_edit(mut s: Model) {
     }
 }
 
+priv fn begin_terms_edit(mut s: Model) {
+    if s.terms_replace {
+        s.terms_amount = ""
+        s.terms_replace = false
+    }
+}
+
+priv fn clear_terms_draft(mut s: Model) {
+    s.rate = ""
+    s.terms_amount = ""
+    s.terms_pad = false
+    s.terms_replace = false
+}
+
+priv fn open_terms_dialog(mut s: Model, id: i64, field: TermsField) {
+    let .Some(a) = account_by_id(s.ledger, id) else { return }
+    clear_terms_draft(mut s)
+    s.terms_id = id
+    s.terms_field = field
+    if terms_saved(a, field) {
+        match field {
+            .Rate => s.rate = rate_input(a.interest_bps)
+            .Limit => s.terms_amount = cents_input(a.limit_cents)
+            .Minimum => s.terms_amount = cents_input(a.min_balance_cents)
+        }
+        s.terms_replace = true
+    }
+    s.terms_dialog = true
+    s.account_dialog = false
+    s.entry_dialog = false
+    s.market_dialog = false
+}
+
+priv fn close_terms_dialog(mut s: Model) {
+    s.terms_dialog = false
+    s.terms_id = 0
+    clear_terms_draft(mut s)
+}
+
+/// Reads a percent draft, or leaves the reason in `s.error`.
+priv fn read_rate(mut s: Model, raw: str) -> Option<i64> {
+    let bps = parse_rate_bps(raw) catch {
+        err => {
+            s.error = rate_error_text(err)
+            return .None
+        }
+    }
+    .Some(bps)
+}
+
+/// Reads the limit or minimum draft, or leaves the reason in `s.error`.
+priv fn read_terms_amount(mut s: Model, field: TermsField) -> Option<i64> {
+    let cents = parse_cents(s.terms_amount) catch {
+        AmountError.Blank => {
+            s.error = if field is .Limit { "Enter a credit limit." } else { "Enter a minimum balance. Use 0 for none." }
+            return .None
+        }
+        err => {
+            s.error = amount_error_text(err)
+            return .None
+        }
+    }
+    if field is .Limit && cents <= 0 {
+        s.error = "The credit limit must be greater than zero."
+        return .None
+    }
+    .Some(cents)
+}
+
+priv fn save_terms(mut s: Model) {
+    let field = s.terms_field
+    let draft = s.rate.clone()
+    let .Some(value) = (if field is .Rate { read_rate(mut s, draft) } else { read_terms_amount(mut s, field) }) else { return }
+    let saved = match field {
+        .Rate => set_interest_rate(mut s.ledger, s.terms_id, value)
+        .Limit => set_credit_limit(mut s.ledger, s.terms_id, value)
+        .Minimum => set_min_balance(mut s.ledger, s.terms_id, value)
+    }
+    if !saved {
+        s.error = "That account could not be updated."
+        return
+    }
+    close_terms_dialog(mut s)
+    s.sample = false
+    s.dirty = true
+    s.status = match field {
+        .Rate => "Interest rate updated."
+        .Limit => "Credit limit updated."
+        .Minimum => "Minimum balance updated."
+    }
+}
+
+/// Refills the entry's rate when its card changes, so a typed rate survives unrelated edits.
+priv fn sync_entry_rate(mut s: Model) {
+    let card = rate_card_id(s.ledger, entry_from_ix(s.kind_ix), account_id_at(s.ledger, s.account_ix), account_id_at(s.ledger, s.to_ix))
+    if card == s.entry_card { return }
+    s.entry_card = card
+    s.entry_rate = ""
+    if entry_by_id(s.ledger, s.edit_id) is .Some(e) {
+        if rate_card_id(s.ledger, e.kind, e.account_id, e.to_account_id) == card {
+            if entry_rate_bps(s.ledger, e) is .Some(bps) { s.entry_rate = rate_input(bps) }
+            return
+        }
+    }
+    if account_by_id(s.ledger, card) is .Some(a) {
+        if has_rate(a) { s.entry_rate = rate_input(a.interest_bps) }
+    }
+}
+
 priv fn other_account_ix(s: Model, avoid: u64) -> u64 {
     for i in 0..s.ledger.accounts.len() {
         if i != avoid { return i }
@@ -1363,6 +1838,7 @@ priv fn pick_from_account(mut s: Model, ix: u64) {
     s.from_open = false
     s.amount_open = false
     s.date_picker_open = false
+    sync_entry_rate(mut s)
 }
 
 priv fn pick_to_account(mut s: Model, ix: u64) {
@@ -1373,11 +1849,12 @@ priv fn pick_to_account(mut s: Model, ix: u64) {
     s.to_open = false
     s.amount_open = false
     s.date_picker_open = false
+    sync_entry_rate(mut s)
 }
 
 pub fn opens_money_sheet(msg: Msg) -> bool {
     match msg {
-        .OpenEntryDialog | .EditEntry { .. } | .OpenAccountDialog | .PickInvestment { .. } => true
+        .OpenEntryDialog | .EditEntry { .. } | .OpenAccountDialog | .PickInvestment { .. } | .EditTerms { .. } => true
         _ => false
     }
 }
@@ -1387,26 +1864,32 @@ pub fn live_pad_msg(msg: Msg) -> bool {
         .AmountDigit { .. } | .AmountDot | .AmountBack | .AmountClear | .OpenAmountPad
         | .OpeningDigit { .. } | .OpeningDot | .OpeningBack
         | .MarketDigit { .. } | .MarketDot | .MarketBack
+        | .TermsDigit { .. } | .TermsDot | .TermsBack | .PickPad { .. }
         | .FocusMoney => true
         _ => false
     }
 }
 
+priv fn sheet_body(sheet: str) -> ui.Id {
+    ui.key("shell").child(sheet).child("slide_up").child("dock").child("panel").child("body")
+}
+
 pub fn money_focus(s: Model) -> Option<ui.Id> {
     if s.entry_dialog && !s.ledger.accounts.is_empty() {
-        return .Some(
-            ui.key("shell").child("entry-sheet").child("slide_up").child("dock").child("panel").child("body").child("amount-readout")
-        )
+        return .Some(sheet_body("entry-sheet").child("amount-readout"))
     }
     if s.account_dialog {
-        return .Some(
-            ui.key("shell").child("acct-sheet").child("slide_up").child("dock").child("panel").child("body").child("opening-readout")
-        )
+        let body = sheet_body("acct-sheet")
+        if !takes_terms(kind_from_ix(s.account_kind_ix)) { return .Some(body.child("opening-readout")) }
+        let key = if s.terms_pad { "terms" } else { "opening" }
+        return .Some(body.child("acct-amounts").child("${key}-choice").child("${key}-readout"))
     }
     if s.market_dialog {
-        return .Some(
-            ui.key("shell").child("mkt-sheet").child("slide_up").child("dock").child("panel").child("body").child("market-readout")
-        )
+        return .Some(sheet_body("mkt-sheet").child("market-readout"))
+    }
+    if s.terms_dialog {
+        let body = sheet_body("terms-sheet")
+        return .Some(if s.terms_field is .Rate { body.child("terms-rate-row").child("terms-rate") } else { body.child("terms-readout") })
     }
     .None
 }
@@ -1426,6 +1909,7 @@ priv fn start_clean(mut s: Model) {
     s.sample = false
     s.dirty = true
     s.tab = 0
+    s.ledger_account = 0
     s.account_ix = 0
     s.to_ix = 1
     s.amount = ""
@@ -1439,6 +1923,7 @@ priv fn start_clean(mut s: Model) {
     s.void_armed = 0
     s.account_dialog = false
     s.entry_dialog = false
+    close_terms_dialog(mut s)
     s.market_dialog = false
     s.selected_row = 0
     s.edit_id = 0
@@ -1454,6 +1939,7 @@ priv fn load_sample(mut s: Model) {
     s.sample = true
     s.dirty = true
     s.tab = 0
+    s.ledger_account = 0
     s.account_ix = 0
     s.to_ix = 1
     s.market_id = 0
@@ -1461,6 +1947,7 @@ priv fn load_sample(mut s: Model) {
     s.void_armed = 0
     s.account_dialog = false
     s.entry_dialog = false
+    close_terms_dialog(mut s)
     s.market_dialog = false
     s.selected_row = 0
     s.edit_id = 0
@@ -1512,12 +1999,14 @@ priv fn save_journal(mut s: Model) {
 
 priv fn open_account_dialog(mut s: Model) {
     s.tab = 2
+    s.ledger_account = 0
     s.account_dialog = true
     s.entry_dialog = false
     s.market_dialog = false
     s.new_account_name = ""
     s.opening = ""
     s.account_kind_ix = 0
+    close_terms_dialog(mut s)
     s.error = ""
 }
 
@@ -1540,8 +2029,10 @@ priv fn open_entry_dialog(mut s: Model) {
     s.amount_replace = false
     s.from_open = false
     s.to_open = false
-    s.account_ix = 0
-    s.to_ix = if s.ledger.accounts.len() > 1 { 1 } else { 0 }
+    s.account_ix = account_ix(s.ledger, s.ledger_account)
+    s.to_ix = other_account_ix(s, s.account_ix)
+    s.entry_card = 0
+    sync_entry_rate(mut s)
     s.error = ""
 }
 
@@ -1559,7 +2050,8 @@ priv fn open_edit_dialog(mut s: Model, id: i64) {
     s.payee = e.payee.clone()
     s.category = e.category.clone()
     s.note = e.note.clone()
-    s.date = clamp_entry_date(e.occurred_on, s.today)
+    // Keep the stored day as is, even if a zone change has moved today to before it.
+    s.date = e.occurred_on.clone()
     s.cal = strip_end_for(s.date, s.today)
     s.date_picker_open = false
     s.amount_open = false
@@ -1568,6 +2060,8 @@ priv fn open_edit_dialog(mut s: Model, id: i64) {
     s.to_open = false
     s.account_ix = account_ix(s.ledger, e.account_id)
     s.to_ix = if e.kind is .Transfer { account_ix(s.ledger, e.to_account_id) } else if s.ledger.accounts.len() > 1 { 1 } else { 0 }
+    s.entry_card = 0
+    sync_entry_rate(mut s)
     s.error = ""
     s.void_armed = 0
 }
@@ -1588,6 +2082,8 @@ priv fn close_entry_dialog(mut s: Model) {
     s.amount_replace = false
     s.from_open = false
     s.to_open = false
+    s.entry_rate = ""
+    s.entry_card = 0
 }
 
 priv fn mark_entry_status(mut s: Model, id: i64, status: EntryStatus) {
@@ -1603,6 +2099,7 @@ priv fn close_account_dialog(mut s: Model) {
     s.new_account_name = ""
     s.opening = ""
     s.account_kind_ix = 0
+    clear_terms_draft(mut s)
 }
 
 priv fn save_account(mut s: Model) {
@@ -1616,13 +2113,26 @@ priv fn save_account(mut s: Model) {
             }
         }
     }
-    let id = add_account(mut s.ledger, s.new_account_name, kind_from_ix(s.account_kind_ix), opening) catch {
+    let kind = kind_from_ix(s.account_kind_ix)
+    let rate: i64 = 0
+    let amount: i64 = 0
+    if takes_terms(kind) {
+        let draft = s.rate.clone()
+        let .Some(bps) = read_rate(mut s, draft) else { return }
+        let .Some(cents) = read_terms_amount(mut s, terms_amount_field(kind)) else { return }
+        rate = bps
+        amount = cents
+    }
+    let id = add_account(mut s.ledger, s.new_account_name, kind, opening) catch {
         err => {
             s.error = ledger_error_text(err)
             return
         }
     }
-    let _ = id
+    let _ = set_interest_rate(mut s.ledger, id, rate)
+    let _ = set_credit_limit(mut s.ledger, id, amount)
+    let _ = set_min_balance(mut s.ledger, id, amount)
+    clear_terms_draft(mut s)
     s.new_account_name = ""
     s.opening = ""
     s.sample = false
@@ -1646,7 +2156,8 @@ priv fn save_entry(mut s: Model) {
             return
         }
     }
-    if date_after(std.time.format_date(occurred), s.today, s.today) {
+    let unchanged = if entry_by_id(s.ledger, s.edit_id) is .Some(e) { e.occurred_on == s.date } else { false }
+    if !unchanged && date_after(std.time.format_date(occurred), s.today, s.today) {
         s.error = "Pick today or an earlier date."
         return
     }
@@ -1654,6 +2165,15 @@ priv fn save_entry(mut s: Model) {
     let from = account_id_at(s.ledger, s.account_ix)
     let to = account_id_at(s.ledger, s.to_ix)
     let status = status_from_ix(s.status_ix)
+    let rate: Option<i64> = .None
+    if account_by_id(s.ledger, s.entry_card) is .Some(card) {
+        if has_rate(card) || !s.entry_rate.is_empty() {
+            let draft = s.entry_rate.clone()
+            rate = read_rate(mut s, draft)
+            if rate.is_none() { return }
+        }
+    }
+    let saved_id = s.edit_id
     if s.edit_id != 0 {
         let saved = update_entry(mut s.ledger, s.edit_id, kind, from, to, amount, s.category, s.payee, s.note, s.date, status) catch {
             err => {
@@ -1676,7 +2196,11 @@ priv fn save_entry(mut s: Model) {
         if status is .Pending {
             let _ = set_entry_status(mut s.ledger, id, .Pending)
         }
+        saved_id = id
         s.status = "Entry saved."
+    }
+    if rate is .Some(bps) {
+        let _ = set_entry_rate(mut s.ledger, saved_id, bps)
     }
     s.amount = ""
     s.payee = ""
@@ -1693,4 +2217,6 @@ priv fn save_entry(mut s: Model) {
     s.amount_replace = false
     s.from_open = false
     s.to_open = false
+    s.entry_rate = ""
+    s.entry_card = 0
 }

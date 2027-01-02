@@ -15,6 +15,16 @@ pub struct Account {
     pub name: str
     pub kind: AccountKind
     pub opening_cents: i64
+    /// Annual rate in hundredths of a percent, so `450` is `4.50%`. Savings and Credit only.
+    pub interest_bps: i64 = 0
+    /// Credit limit. Zero means no limit has been saved.
+    pub limit_cents: i64 = 0
+    /// Savings minimum balance.
+    pub min_balance_cents: i64 = 0
+    /// Separates a saved 0% rate from an account that never had one.
+    pub rate_set: bool = false
+    /// Separates a saved $0.00 minimum from an account that never had one.
+    pub min_set: bool = false
 }
 
 pub struct Entry {
@@ -29,6 +39,8 @@ pub struct Entry {
     pub occurred_on: str
     pub status: EntryStatus
     pub voided: bool
+    /// The card's rate when this entry was recorded, or the rate saved on the entry itself.
+    pub interest_bps: i64 = 0
 }
 
 pub struct Ledger {
@@ -46,6 +58,8 @@ pub enum LedgerError {
     SameAccount
     BadAmount
     EmptyPayee
+    NegativeGiftCard
+    GiftCardShort
 }
 
 pub fn empty_ledger() -> Ledger {
@@ -82,6 +96,10 @@ pub fn is_investment(kind: AccountKind) -> bool {
 
 pub fn is_credit(kind: AccountKind) -> bool {
     kind is .Credit
+}
+
+pub fn is_gift_card(kind: AccountKind) -> bool {
+    kind is .GiftCard
 }
 
 pub fn entry_label(kind: EntryKind) -> str {
@@ -129,6 +147,7 @@ pub fn add_account(mut ledger: Ledger, name: str, kind: AccountKind, opening_cen
     for a in ledger.accounts {
         if std.text.eq_ignore_ascii_case(a.name, trimmed) { fail .DuplicateAccount }
     }
+    if is_gift_card(kind) && opening_cents < 0 { fail .NegativeGiftCard }
     let id = ledger.next_account_id
     ledger.next_account_id += 1
     ledger.accounts.push(Account {
@@ -152,6 +171,7 @@ pub fn add_entry(
     occurred_on: str,
 ) -> i64 fails { LedgerError } {
     let fields = checked_entry(ledger, kind, account_id, to_account_id, amount_cents, category, payee, note, occurred_on)?
+    if !gift_cards_covered(ledger, 0, fields.kind, fields.account_id, fields.to_account_id, fields.amount_cents) { fail .GiftCardShort }
     let id = ledger.next_entry_id
     ledger.next_entry_id += 1
     ledger.entries.push(Entry {
@@ -166,6 +186,7 @@ pub fn add_entry(
         occurred_on: fields.occurred_on
         status: .Posted
         voided: false
+        interest_bps: account_rate_bps(ledger, rate_card_id(ledger, kind, account_id, to_account_id))
     })
     id
 }
@@ -187,6 +208,11 @@ pub fn update_entry(
     for i in 0..ledger.entries.len() {
         if ledger.entries[i].id == id {
             if ledger.entries[i].voided { return false }
+            if !gift_cards_covered(ledger, id, fields.kind, fields.account_id, fields.to_account_id, fields.amount_cents) { fail .GiftCardShort }
+            let card = rate_card_id(ledger, fields.kind, fields.account_id, fields.to_account_id)
+            if card != entry_rate_card_id(ledger, ledger.entries[i]) {
+                ledger.entries[i].interest_bps = account_rate_bps(ledger, card)
+            }
             ledger.entries[i].kind = fields.kind
             ledger.entries[i].account_id = fields.account_id
             ledger.entries[i].to_account_id = fields.to_account_id
@@ -213,7 +239,9 @@ pub fn set_entry_status(mut ledger: Ledger, id: i64, status: EntryStatus) -> boo
     false
 }
 
+/// Returns false when the entry is missing or `void_overdraws_gift_card` blocks it.
 pub fn void_entry(mut ledger: Ledger, id: i64) -> bool {
+    if void_overdraws_gift_card(ledger, id) { return false }
     for i in 0..ledger.entries.len() {
         if ledger.entries[i].id == id {
             ledger.entries[i].voided = true
@@ -221,6 +249,34 @@ pub fn void_entry(mut ledger: Ledger, id: i64) -> bool {
         }
     }
     false
+}
+
+/// True when voiding this entry would take back a reload the gift card has already spent.
+pub fn void_overdraws_gift_card(ledger: Ledger, id: i64) -> bool {
+    !gift_cards_covered(ledger, id, .Spend, 0, 0, 0)
+}
+
+/// Checks gift cards as if entry `old_id` were replaced by the given entry. An `old_id` of 0 adds
+/// a new entry, and an amount of 0 removes the old one. A card that an older file left below zero
+/// may still be paid up or corrected, but not lowered further.
+priv fn gift_cards_covered(ledger: Ledger, old_id: i64, kind: EntryKind, account_id: i64, to_account_id: i64, amount_cents: i64) -> bool {
+    for a in ledger.accounts {
+        if !is_gift_card(a.kind) { continue }
+        let change = asset_change(kind, account_id, to_account_id, amount_cents, a.id)
+        if entry_by_id(ledger, old_id) is .Some(old) {
+            if !old.voided { change -= asset_change(old.kind, old.account_id, old.to_account_id, old.amount_cents, a.id) }
+        }
+        if change < 0 && account_balance(ledger, a.id) + change < 0 { return false }
+    }
+    true
+}
+
+priv fn asset_change(kind: EntryKind, account_id: i64, to_account_id: i64, amount_cents: i64, id: i64) -> i64 {
+    match kind {
+        .Spend => if account_id == id { -amount_cents } else { 0 }
+        .Income => if account_id == id { amount_cents } else { 0 }
+        .Transfer => if account_id == id { -amount_cents } else if to_account_id == id { amount_cents } else { 0 }
+    }
 }
 
 pub fn entry_by_id(ledger: Ledger, id: i64) -> Option<Entry> {
@@ -311,25 +367,62 @@ pub fn account_balance(ledger: Ledger, id: i64) -> i64 {
     }
     let credit = is_credit(account_kind(ledger, id))
     for e in ledger.entries {
-        if e.voided { continue }
-        match e.kind {
-            .Spend => if e.account_id == id {
-                n = if credit { n + e.amount_cents } else { n - e.amount_cents }
-            }
-            .Income => if e.account_id == id {
-                n = if credit { n - e.amount_cents } else { n + e.amount_cents }
-            }
-            .Transfer => {
-                if e.account_id == id {
-                    n = if credit { n + e.amount_cents } else { n - e.amount_cents }
-                }
-                if e.to_account_id == id {
-                    n = if credit { n - e.amount_cents } else { n + e.amount_cents }
-                }
-            }
-        }
+        n += balance_change(e, id, credit)
     }
     n
+}
+
+priv fn balance_change(e: Entry, id: i64, credit: bool) -> i64 {
+    if e.voided { return 0 }
+    let n = asset_change(e.kind, e.account_id, e.to_account_id, e.amount_cents, id)
+    if credit { -n } else { n }
+}
+
+pub const SERIES_DAYS: u64 = 30
+
+/// End-of-day balances for the last `SERIES_DAYS` days, oldest first. The last point equals `account_balance`.
+pub fn account_balance_series(ledger: Ledger, id: i64, today: str) -> Vec<i64> {
+    let changes: Vec<i64> = []
+    for _ in 0..SERIES_DAYS { changes.push(0) }
+    let start = 0
+    for a in ledger.accounts {
+        if a.id == id { start = a.opening_cents }
+    }
+    let credit = is_credit(account_kind(ledger, id))
+    let first_day = (day_number(today) ?? 0) - SERIES_DAYS.to_i64() + 1
+    for e in ledger.entries {
+        let change = balance_change(e, id, credit)
+        if change == 0 { continue }
+        let offset = (day_number(e.occurred_on) ?? first_day - 1) - first_day
+        if offset < 0 {
+            start += change
+        } else {
+            // account_balance counts entries dated after today, so they belong to the last point.
+            changes[std.num.min(offset.to_u64(), SERIES_DAYS - 1)] += change
+        }
+    }
+    let out: Vec<i64> = []
+    for change in changes {
+        start += change
+        out.push(start)
+    }
+    out
+}
+
+priv fn day_number(iso: str) -> Option<i64> {
+    let date = std.time.parse_date(iso) catch {
+        std.Malformed { .. } => return .None
+    }
+    .Some(std.time.days_from_civil(date))
+}
+
+/// Every entry that names the account, including voided ones and transfers on either side.
+pub fn account_entries(ledger: Ledger, id: i64) -> Vec<Entry> {
+    let out: Vec<Entry> = []
+    for e in ledger.entries {
+        if e.account_id == id || (e.kind is .Transfer && e.to_account_id == id) { out.push(e.clone()) }
+    }
+    out
 }
 
 pub fn net_worth(ledger: Ledger) -> i64 {
@@ -351,6 +444,142 @@ pub fn set_market_value(mut ledger: Ledger, id: i64, value: i64) -> bool {
         }
     }
     false
+}
+
+pub fn account_by_id(ledger: Ledger, id: i64) -> Option<Account> {
+    for a in ledger.accounts {
+        if a.id == id { return .Some(a.clone()) }
+    }
+    .None
+}
+
+pub fn has_rate(a: Account) -> bool {
+    a.rate_set || a.interest_bps > 0
+}
+
+pub fn has_min_balance(a: Account) -> bool {
+    a.min_set || a.min_balance_cents > 0
+}
+
+priv fn account_rate_bps(ledger: Ledger, id: i64) -> i64 {
+    for a in ledger.accounts {
+        if a.id == id { return a.interest_bps }
+    }
+    0
+}
+
+/// Sets a Savings or Credit rate. A card's first rate also fills the entries recorded before it
+/// had one; after that, changing the card leaves saved entry rates alone.
+pub fn set_interest_rate(mut ledger: Ledger, id: i64, bps: i64) -> bool {
+    if bps < 0 { return false }
+    for i in 0..ledger.accounts.len() {
+        if ledger.accounts[i].id != id { continue }
+        let kind = ledger.accounts[i].kind
+        if !(kind is .Savings | .Credit) { return false }
+        let first = !has_rate(ledger.accounts[i])
+        ledger.accounts[i].interest_bps = bps
+        ledger.accounts[i].rate_set = true
+        if first && is_credit(kind) { fill_entry_rates(mut ledger, id, bps) }
+        return true
+    }
+    false
+}
+
+priv fn fill_entry_rates(mut ledger: Ledger, card: i64, bps: i64) {
+    for i in 0..ledger.entries.len() {
+        if ledger.entries[i].interest_bps == 0 && entry_rate_card_id(ledger, ledger.entries[i]) == card {
+            ledger.entries[i].interest_bps = bps
+        }
+    }
+}
+
+pub fn set_credit_limit(mut ledger: Ledger, id: i64, cents: i64) -> bool {
+    if cents <= 0 { return false }
+    for i in 0..ledger.accounts.len() {
+        if ledger.accounts[i].id == id {
+            if !is_credit(ledger.accounts[i].kind) { return false }
+            ledger.accounts[i].limit_cents = cents
+            return true
+        }
+    }
+    false
+}
+
+pub fn set_min_balance(mut ledger: Ledger, id: i64, cents: i64) -> bool {
+    if cents < 0 { return false }
+    for i in 0..ledger.accounts.len() {
+        if ledger.accounts[i].id == id {
+            if !(ledger.accounts[i].kind is .Savings) { return false }
+            ledger.accounts[i].min_balance_cents = cents
+            ledger.accounts[i].min_set = true
+            return true
+        }
+    }
+    false
+}
+
+/// The credit account whose rate applies to an entry, or `0`. A card-to-card transfer uses the source.
+pub fn rate_card_id(ledger: Ledger, kind: EntryKind, account_id: i64, to_account_id: i64) -> i64 {
+    if is_credit(account_kind(ledger, account_id)) { return account_id }
+    if kind is .Transfer && is_credit(account_kind(ledger, to_account_id)) { return to_account_id }
+    0
+}
+
+priv fn entry_rate_card_id(ledger: Ledger, e: Entry) -> i64 {
+    rate_card_id(ledger, e.kind, e.account_id, e.to_account_id)
+}
+
+/// The saved rate on a credit entry. Empty when no card is involved or the card never had a rate.
+pub fn entry_rate_bps(ledger: Ledger, e: Entry) -> Option<i64> {
+    let .Some(card) = account_by_id(ledger, entry_rate_card_id(ledger, e)) else { return .None }
+    if e.interest_bps > 0 || has_rate(card) { .Some(e.interest_bps) } else { .None }
+}
+
+/// Overrides the rate on one credit entry.
+pub fn set_entry_rate(mut ledger: Ledger, id: i64, bps: i64) -> bool {
+    if bps < 0 { return false }
+    for i in 0..ledger.entries.len() {
+        if ledger.entries[i].id == id {
+            if ledger.entries[i].voided || entry_rate_card_id(ledger, ledger.entries[i]) == 0 { return false }
+            ledger.entries[i].interest_bps = bps
+            return true
+        }
+    }
+    false
+}
+
+/// Debt as hundredths of a percent of the limit. An overpaid card uses none of its limit.
+pub fn credit_utilization_bps(ledger: Ledger, id: i64) -> Option<i64> {
+    let .Some(a) = account_by_id(ledger, id) else { return .None }
+    if !is_credit(a.kind) || a.limit_cents <= 0 { return .None }
+    let debt = account_balance(ledger, id)
+    if debt <= 0 { return .Some(0) }
+    .Some(debt * 10000 / a.limit_cents)
+}
+
+pub fn credit_over_limit(ledger: Ledger, id: i64) -> bool {
+    let .Some(a) = account_by_id(ledger, id) else { return false }
+    is_credit(a.kind) && a.limit_cents > 0 && account_balance(ledger, id) > a.limit_cents
+}
+
+pub fn lowest_credit_rate_bps(ledger: Ledger) -> Option<i64> {
+    let best: Option<i64> = .None
+    for a in ledger.accounts {
+        if !is_credit(a.kind) || !has_rate(a) { continue }
+        if best is .Some(b) && b <= a.interest_bps { continue }
+        best = .Some(a.interest_bps)
+    }
+    best
+}
+
+pub fn highest_savings_rate_bps(ledger: Ledger) -> Option<i64> {
+    let best: Option<i64> = .None
+    for a in ledger.accounts {
+        if !(a.kind is .Savings) || !has_rate(a) { continue }
+        if best is .Some(b) && b >= a.interest_bps { continue }
+        best = .Some(a.interest_bps)
+    }
+    best
 }
 
 pub fn month_spend(ledger: Ledger, month: str) -> i64 {
@@ -439,7 +668,7 @@ pub fn is_sample_ledger(ledger: Ledger) -> bool {
 pub fn seed_sample(today: str) -> Ledger {
     let ledger = empty_ledger()
     ledger.accounts.push(Account { id: 1, name: "Everyday checking", kind: .Checking, opening_cents: 428055 })
-    ledger.accounts.push(Account { id: 2, name: "Rainy day", kind: .Savings, opening_cents: 1250000 })
+    ledger.accounts.push(Account { id: 2, name: "Rainy day", kind: .Savings, opening_cents: 1250000, interest_bps: 425, min_balance_cents: 50000, rate_set: true, min_set: true })
     ledger.accounts.push(Account { id: 3, name: "Wallet", kind: .Cash, opening_cents: 8400 })
     ledger.next_account_id = 4
     let month = if today.len() >= 8 { today[0..8].clone() } else { "2026-12-" }
@@ -460,5 +689,7 @@ pub fn ledger_error_text(err: LedgerError) -> str {
         .SameAccount => "Pick two different accounts for a transfer."
         .BadAmount => "Amount must be greater than zero."
         .EmptyPayee => "Enter who was paid or who paid you."
+        .NegativeGiftCard => "A gift card cannot start below $0.00."
+        .GiftCardShort => "That would take the gift card below $0.00."
     }
 }
