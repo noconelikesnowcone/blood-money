@@ -479,10 +479,10 @@ priv fn draw_live_desk(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
             _ => draw_live_desk_overview(s, mut v, p)
         }
     }
-    v.row("desk-dock", ui.Box { w: .Fill, h: .Hug, gap: 4.0, align: .Center }) { mut v =>
+    v.row("desk-dock", ui.Box { w: .Fill, h: .Hug, gap: 2.0, align: .Center }) { mut v =>
         let labels = ["Overview ", "Ledger ", "Accounts ", "Notes ", "Settings "]
         for i in 0..5 {
-            draw_rail_item(mut v, "desk-tab-${i}", labels[i], s.tab == i, p, .Tab { ix: i })
+            draw_dock_item(mut v, "desk-tab-${i}", labels[i], s.tab == i, p, .Tab { ix: i })
         }
     }
 }
@@ -1151,6 +1151,19 @@ priv fn draw_rail_item(mut v: ui.View<Msg>, key: str, label: str, on: bool, p: s
         font: ui.Font.sized(13.0, if on { ui.FACE_SEMIBOLD } else { ui.FACE_MEDIUM })
         radius: 8.0
         pad: ui.Insets.xy(10.0, 6.0)
+    })
+    v.button_box(key, label, .Fill, .Fixed { pt: 32.0 }, st, move msg)
+}
+
+/// A rail item drawn tighter, so five labels fit across a phone.
+priv fn draw_dock_item(mut v: ui.View<Msg>, key: str, label: str, on: bool, p: serumui.Palette, move msg: Msg) {
+    let st = v.style(ui.Style {
+        bg: .Some(if on { p.selected } else { ui.Color.clear() })
+        hover_bg: .Some(p.selected)
+        color: .Some(if on { p.text } else { p.muted })
+        font: ui.Font.aligned(12.0, if on { ui.FACE_SEMIBOLD } else { ui.FACE_MEDIUM }, .Center)
+        radius: 8.0
+        pad: ui.Insets.xy(2.0, 6.0)
     })
     v.button_box(key, label, .Fill, .Fixed { pt: 32.0 }, st, move msg)
 }
