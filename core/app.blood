@@ -58,6 +58,7 @@ pub enum Msg {
     ToggleFrom
     ToggleTo
     ToggleSidebar
+    OpenSettings
     PickAccount { id: i64 }
     AllEntries
     PickRow { ix: u64 }
@@ -393,10 +394,11 @@ priv fn draw_live_studio(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
     let side_w: f32 = if s.sidebar_open { 188.0 } else { 64.0 }
     v.row("studio", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         draw_live_studio_rail(s, mut v, p, side_w)
+        edge_rule_v(mut v, "rail-edge", p)
         v.col("studio-main", ui.Box { w: .Fill, h: .Fill, gap: 12.0, pad: ui.Insets.xy(18.0, 8.0) }) { mut v =>
             draw_live_studio_header(s, mut v, p)
             draw_notices(s, mut v, p)
-            v.scroll("studio-body-${s.tab}-${s.ledger_account}", ui.Box { h: .Fill, gap: 18.0 }) { mut v =>
+            v.scroll("studio-body-${s.tab}-${s.ledger_account}", ui.Box { h: .Fill, gap: 14.0 }) { mut v =>
                 match s.tab {
                     1 => draw_ledger(s, mut v, p)
                     2 => draw_accounts(s, mut v, p)
@@ -411,7 +413,7 @@ priv fn draw_live_studio(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
 
 priv fn draw_live_studio_rail(s: Model, mut v: ui.View<Msg>, p: serumui.Palette, side_w: f32) {
     let rail_st = v.style(ui.Style {
-        bg: .Some(p.sunken)
+        bg: .Some(p.surface)
         pad: ui.Insets.xy(8.0, 6.0)
     })
     v.col("rail", ui.Box { w: .Fixed { pt: side_w }, h: .Fill, gap: 4.0, style: rail_st }) { mut v =>
@@ -422,9 +424,62 @@ priv fn draw_live_studio_rail(s: Model, mut v: ui.View<Msg>, p: serumui.Palette,
                 v.text("rail-brand", "Blood Money ", brand_st)
             }
         }
-        let labels = ["Overview ", "Ledger ", "Accounts ", "Notes ", "Settings "]
-        for i in 0..5 {
+        let labels = ["Overview ", "Ledger ", "Accounts ", "Notes "]
+        for i in 0..4 {
             draw_rail_item(mut v, "rail-${i}", if s.sidebar_open { labels[i] } else { "${i + 1} " }, s.tab == i, p, .Tab { ix: i })
+        }
+        v.spacer("rail-grow", .Fill, .Fill)
+        draw_settings_gear(s, mut v, p, "rail-gear", s.sidebar_open)
+    }
+}
+
+priv fn paint_settings_gear(mut c: ui.canvas.Ctx, ink: ui.Color) {
+    let center = ui.canvas.Pt.new(8.0, 8.0)
+    let stroke = ui.canvas.StrokeStyle { width: 1.25, ink, caps: ui.CAP_ROUND }
+    ui.canvas.Ctx.arc(mut c, center, 4.1, 0.0, 6.2831855, stroke)
+    ui.canvas.Ctx.arc(mut c, center, 1.7, 0.0, 6.2831855, stroke)
+    for i in 0..8 {
+        let a = i.to_f32() * 0.7853982
+        let inner = 4.5
+        let outer = 7.1
+        let x0 = 8.0 + std.f32.cos(a) * inner
+        let y0 = 8.0 + std.f32.sin(a) * inner
+        let x1 = 8.0 + std.f32.cos(a) * outer
+        let y1 = 8.0 + std.f32.sin(a) * outer
+        ui.canvas.Ctx.line(mut c, ui.canvas.Pt.new(x0, y0), ui.canvas.Pt.new(x1, y1), stroke)
+    }
+}
+
+priv fn draw_settings_gear(s: Model, mut v: ui.View<Msg>, p: serumui.Palette, key: str, labeled: bool) {
+    let on = s.tab == 4
+    let hit = v.style(ui.Style {
+        bg: .Some(if on { p.selected } else { ui.Color.clear() })
+        hover_bg: .Some(p.selected)
+        pressed_bg: .Some(p.text.with_alpha(0.14))
+        radius: 8.0
+    })
+    let ink = if on { p.text } else { p.muted }
+    if labeled {
+        v.row(key, ui.Box { w: .Fill, h: .Fixed { pt: 32.0 }, gap: 8.0, align: .Center, pad: ui.Insets.xy(8.0, 0.0), style: hit }) { mut v =>
+            v.canvas_static("gear", ui.Size { w: 16.0, h: 16.0 }) { mut c =>
+                paint_settings_gear(mut c, ink)
+            }
+            let lab = v.style(ui.Style {
+                font: ui.Font.sized(13.0, if on { ui.FACE_SEMIBOLD } else { ui.FACE_MEDIUM })
+                color: .Some(if on { p.text } else { p.muted })
+            })
+            v.text("lab", "Settings ", lab)
+            v.on_click(.OpenSettings)
+        }
+    } else {
+        v.stack(key, ui.Box { w: .Fixed { pt: 26.0 }, h: .Fixed { pt: 26.0 } }) { mut v =>
+            v.button_box("action", "Settings ", .Fill, .Fill, hit, .OpenSettings)
+            v.col("glyph", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                v.decorative()
+                v.canvas_static("gear", ui.Size { w: 16.0, h: 16.0 }) { mut c =>
+                    paint_settings_gear(mut c, ink)
+                }
+            }
         }
     }
 }
@@ -456,48 +511,65 @@ priv fn draw_sidebar_toggle(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
 }
 
 priv fn draw_live_studio_header(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
-    v.row("studio-head", ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center }) { mut v =>
-        v.col("studio-titles", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
-            let title_st = v.style(ui.Style { font: ui.Font.sized(18.0, ui.FACE_SEMIBOLD), color: .Some(p.text) })
-            v.text("studio-title", tab_title(s.tab), title_st)
-            let sub_st = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(p.faint) })
-            v.text("studio-sub", pad(month_title(s.today, s.today)), sub_st)
+    let bar_st = v.style(ui.Style {
+        bg: .Some(p.surface)
+        pad: ui.Insets.xy(12.0, 8.0)
+        radius: 10.0
+    })
+    v.col("studio-head-bar", ui.Box { w: .Fill, h: .Hug, gap: 0.0 }) { mut v =>
+        v.row("studio-head", ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center, style: bar_st }) { mut v =>
+            v.col("studio-titles", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+                let title_st = v.style(ui.Style { font: ui.Font.sized(18.0, ui.FACE_SEMIBOLD), color: .Some(p.text) })
+                v.text("studio-title", tab_title(s.tab), title_st)
+                let sub_st = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(p.faint) })
+                v.text("studio-sub", pad(month_title(s.today, s.today)), sub_st)
+            }
+            if s.sample {
+                let sample_st = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_MEDIUM), color: .Some(p.warn) })
+                v.text("studio-live", "Sample ", sample_st)
+                draw_quiet_action(mut v, "sample-clean", "Start clean ", p, .StartClean)
+            }
+            draw_quiet_action(mut v, "studio-acct", "Add account ", p, .OpenAccountDialog)
+            draw_quiet_action(mut v, "studio-add", "Add entry ", p, .OpenEntryDialog)
         }
-        if s.sample {
-            let sample_st = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_MEDIUM), color: .Some(p.warn) })
-            v.text("studio-live", "Sample ", sample_st)
-            draw_quiet_action(mut v, "sample-clean", "Start clean ", p, .StartClean)
-        }
-        draw_quiet_action(mut v, "studio-acct", "Add account ", p, .OpenAccountDialog)
-        draw_quiet_action(mut v, "studio-add", "Add entry ", p, .OpenEntryDialog)
+        edge_rule(mut v, "studio-head-rule", p)
     }
 }
 
 priv fn draw_live_desk(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
-    v.row("desk-head", ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
-        let brand_st = v.style(ui.Style { font: ui.Font.sized(15.0, ui.FACE_MEDIUM), color: .Some(p.muted) })
-        v.text("desk-brand", "Blood Money ", brand_st)
-        v.space()
-        if s.sample {
-            let sample_st = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_MEDIUM), color: .Some(p.warn) })
-            v.text("desk-live", "Sample ", sample_st)
-        }
-        draw_quiet_action(mut v, "desk-add", "Add entry ", p, .OpenEntryDialog)
-    }
-    if s.sample || !phone(v) {
-        v.row("desk-sub", ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
-            if s.sample {
-                draw_quiet_action(mut v, "sample-clean", "Start clean ", p, .StartClean)
-            }
+    let head_st = v.style(ui.Style {
+        bg: .Some(p.surface)
+        pad: ui.Insets.xy(10.0, 8.0)
+        radius: 10.0
+    })
+    v.col("desk-head-bar", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+        v.row("desk-head", ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center, style: head_st }) { mut v =>
+            let brand_st = v.style(ui.Style { font: ui.Font.sized(15.0, ui.FACE_MEDIUM), color: .Some(p.muted) })
+            v.text("desk-brand", if s.tab == 4 { "Settings " } else { "Blood Money " }, brand_st)
             v.space()
-            draw_quiet_action(mut v, "desk-acct", "Add account ", p, .OpenAccountDialog)
+            if s.sample {
+                let sample_st = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_MEDIUM), color: .Some(p.warn) })
+                v.text("desk-live", "Sample ", sample_st)
+            }
+            draw_quiet_action(mut v, "desk-add", "Add entry ", p, .OpenEntryDialog)
+            draw_settings_gear(s, mut v, p, "desk-gear", false)
         }
-    }
-    if !phone(v) {
-        draw_desk_tabs(s, mut v, p)
+        if s.sample || !phone(v) {
+            v.row("desk-sub", ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
+                if s.sample {
+                    draw_quiet_action(mut v, "sample-clean", "Start clean ", p, .StartClean)
+                }
+                v.space()
+                draw_quiet_action(mut v, "desk-acct", "Add account ", p, .OpenAccountDialog)
+            }
+        }
+        if !phone(v) {
+            draw_desk_tabs(s, mut v, p)
+        }
+        edge_rule(mut v, "desk-head-rule", p)
     }
     draw_notices(s, mut v, p)
-    v.scroll("desk-body-${s.tab}-${s.ledger_account}", ui.Box { h: .Fill, gap: 18.0 }) { mut v =>
+    v.scroll("desk-body-${s.tab}-${s.ledger_account}", ui.Box { h: .Fill, gap: 14.0 }) { mut v =>
         match s.tab {
             1 => draw_ledger(s, mut v, p)
             2 => draw_accounts(s, mut v, p)
@@ -506,18 +578,26 @@ priv fn draw_live_desk(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
             _ => draw_live_desk_overview(s, mut v, p)
         }
     }
-    v.row("desk-dock", ui.Box { w: .Fill, h: .Hug, gap: 2.0, align: .Center }) { mut v =>
-        let labels = ["Overview ", "Ledger ", "Accounts ", "Notes ", "Settings "]
-        for i in 0..5 {
-            draw_dock_item(mut v, "desk-tab-${i}", labels[i], s.tab == i, p, .Tab { ix: i })
+    let dock_st = v.style(ui.Style {
+        bg: .Some(p.raised)
+        pad: ui.Insets.xy(4.0, 6.0)
+        radius: 10.0
+    })
+    v.col("desk-dock-bar", ui.Box { w: .Fill, h: .Hug, gap: 0.0 }) { mut v =>
+        edge_rule(mut v, "desk-dock-rule", p)
+        v.row("desk-dock", ui.Box { w: .Fill, h: .Hug, gap: 2.0, align: .Center, style: dock_st }) { mut v =>
+            let labels = ["Overview ", "Ledger ", "Accounts ", "Notes "]
+            for i in 0..4 {
+                draw_dock_item(mut v, "desk-tab-${i}", labels[i], s.tab == i, p, .Tab { ix: i })
+            }
         }
     }
 }
 
 priv fn draw_desk_tabs(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
     v.row("desk-nav", ui.Box { w: .Fill, h: .Hug, gap: 4.0, align: .Center }) { mut v =>
-        let labels = ["Overview ", "Ledger ", "Accounts ", "Notes ", "Settings "]
-        for i in 0..5 {
+        let labels = ["Overview ", "Ledger ", "Accounts ", "Notes "]
+        for i in 0..4 {
             draw_rail_item(mut v, "desk-nav-${i}", labels[i], s.tab == i, p, .Tab { ix: i })
         }
     }
@@ -568,20 +648,22 @@ priv fn draw_month_hero(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
     let spend = month_spend(s.ledger, month)
     let income = month_income(s.ledger, month)
     let left = income - spend
-    v.col("month-hero", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
-        let kicker = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_MEDIUM), color: .Some(p.muted) })
-        v.text("left-lab", "Left this month ", kicker)
-        let hero = v.style(ui.Style {
-            font: ui.Font.sized(44.0, ui.FACE_TABULAR_MONO)
-            color: .Some(if left >= 0 { p.text } else { p.danger })
-        })
-        v.text("left-amt", pad(format_cents(left)), hero)
-        v.row("month-pair", ui.Box { w: .Fill, h: .Hug, gap: 28.0, align: .Center }) { mut v =>
-            draw_pair_metric(mut v, "income", "Income ", pad(format_cents(income)), p.ok, p)
-            draw_pair_metric(mut v, "spend", "Spending ", pad(format_cents(spend)), p.danger, p)
+    draw_panel(mut v, "month-hero-panel", p) { mut v =>
+        v.col("month-hero", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+            let kicker = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_MEDIUM), color: .Some(p.muted) })
+            v.text("left-lab", "Left this month ", kicker)
+            let hero = v.style(ui.Style {
+                font: ui.Font.sized(44.0, ui.FACE_TABULAR_MONO)
+                color: .Some(if left >= 0 { p.text } else { p.danger })
+            })
+            v.text("left-amt", pad(format_cents(left)), hero)
+            v.row("month-pair", ui.Box { w: .Fill, h: .Hug, gap: 28.0, align: .Center }) { mut v =>
+                draw_pair_metric(mut v, "income", "Income ", pad(format_cents(income)), p.ok, p)
+                draw_pair_metric(mut v, "spend", "Spending ", pad(format_cents(spend)), p.danger, p)
+            }
+            let worth = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: .Some(p.faint) })
+            v.text("worth-line", "Net worth ${format_cents(net_worth(s.ledger))} ", worth)
         }
-        let worth = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: .Some(p.faint) })
-        v.text("worth-line", "Net worth ${format_cents(net_worth(s.ledger))} ", worth)
     }
 }
 
@@ -596,28 +678,32 @@ priv fn draw_pair_metric(mut v: ui.View<Msg>, key: str, label: str, amount: str,
 
 priv fn draw_category_card(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
     let month = month_prefix(s.today)
-    v.col("cats", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
-        section_label(mut v, "cats-h", "Spending ", p)
-        let rows = category_spend(s.ledger, month)
-        if rows.is_empty() {
-            draw_empty_line(mut v, "no-spend", "No spending yet. ", p, .OpenEntryDialog, "Add entry ")
-        } else {
-            for i in 0..rows.len() {
-                draw_amount_row(mut v, "cat-${i}", pad(rows[i].0), pad(format_cents(rows[i].1)), p.danger, p)
+    draw_panel(mut v, "cats-panel", p) { mut v =>
+        v.col("cats", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+            section_label(mut v, "cats-h", "Spending ", p)
+            let rows = category_spend(s.ledger, month)
+            if rows.is_empty() {
+                draw_empty_line(mut v, "no-spend", "No spending yet. ", p, .OpenEntryDialog, "Add entry ")
+            } else {
+                for i in 0..rows.len() {
+                    draw_amount_row(mut v, "cat-${i}", pad(rows[i].0), pad(format_cents(rows[i].1)), p.danger, p)
+                }
             }
         }
     }
 }
 
 priv fn draw_account_summary(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
-    v.col("accts", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
-        section_label(mut v, "accts-h", "Accounts ", p)
-        if s.ledger.accounts.is_empty() {
-            draw_empty_line(mut v, "no-acct", "No accounts yet. ", p, .OpenAccountDialog, "Add account ")
-        } else {
-            for i in 0..s.ledger.accounts.len() {
-                let a = s.ledger.accounts[i].clone()
-                draw_account_summary_row(s, mut v, "acct-sum-${i}", a, p)
+    draw_panel(mut v, "accts-panel", p) { mut v =>
+        v.col("accts", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+            section_label(mut v, "accts-h", "Accounts ", p)
+            if s.ledger.accounts.is_empty() {
+                draw_empty_line(mut v, "no-acct", "No accounts yet. ", p, .OpenAccountDialog, "Add account ")
+            } else {
+                for i in 0..s.ledger.accounts.len() {
+                    let a = s.ledger.accounts[i].clone()
+                    draw_account_summary_row(s, mut v, "acct-sum-${i}", a, p)
+                }
             }
         }
     }
@@ -744,31 +830,33 @@ priv fn terms_label(field: TermsField) -> str {
 }
 
 priv fn draw_ledger(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
-    if s.ledger.accounts.is_empty() {
-        draw_empty_line(mut v, "need-acct", "Add an account first. ", p, .OpenAccountDialog, "Add account ")
-        return
-    }
-    let filtered = s.ledger_account != 0
-    if filtered {
-        v.row("ledger-head", ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
-            let name_st = v.style(ui.Style { font: ui.Font.sized(15.0, ui.FACE_SEMIBOLD), color: .Some(p.text) })
-            v.row("account", ui.Box { w: .Fill, h: .Hug }) { mut v =>
-                v.text("name", pad(account_name(s.ledger, s.ledger_account)), name_st)
+    draw_panel(mut v, "ledger-panel", p) { mut v =>
+        if s.ledger.accounts.is_empty() {
+            draw_empty_line(mut v, "need-acct", "Add an account first. ", p, .OpenAccountDialog, "Add account ")
+        } else {
+            let filtered = s.ledger_account != 0
+            if filtered {
+                v.row("ledger-head", ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
+                    let name_st = v.style(ui.Style { font: ui.Font.sized(15.0, ui.FACE_SEMIBOLD), color: .Some(p.text) })
+                    v.row("account", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                        v.text("name", pad(account_name(s.ledger, s.ledger_account)), name_st)
+                    }
+                    draw_quiet_action(mut v, "all-entries", "All entries ", p, .AllEntries)
+                }
             }
-            draw_quiet_action(mut v, "all-entries", "All entries ", p, .AllEntries)
-        }
-    }
-    let entries = if filtered { account_entries(s.ledger, s.ledger_account) } else { s.ledger.entries.clone() }
-    if entries.is_empty() {
-        let copy = if filtered { "No entries for this account yet. " } else { "No entries yet. " }
-        draw_empty_line(mut v, "empty-ledger", copy, p, .OpenEntryDialog, "Add entry ")
-        return
-    }
-    v.col("ledger-list", ui.Box { w: .Fill, h: .Hug, gap: 0.0 }) { mut v =>
-        let n = entries.len()
-        for i in 0..n {
-            let e = entries[n - 1 - i].clone()
-            draw_ledger_row(s, mut v, e, i, p)
+            let entries = if filtered { account_entries(s.ledger, s.ledger_account) } else { s.ledger.entries.clone() }
+            if entries.is_empty() {
+                let copy = if filtered { "No entries for this account yet. " } else { "No entries yet. " }
+                draw_empty_line(mut v, "empty-ledger", copy, p, .OpenEntryDialog, "Add entry ")
+            } else {
+                v.col("ledger-list", ui.Box { w: .Fill, h: .Hug, gap: 0.0 }) { mut v =>
+                    let n = entries.len()
+                    for i in 0..n {
+                        let e = entries[n - 1 - i].clone()
+                        draw_ledger_row(s, mut v, e, i, p)
+                    }
+                }
+            }
         }
     }
 }
@@ -847,48 +935,50 @@ priv fn draw_accounts(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
         v.space()
         draw_quiet_action(mut v, "acct-add", "Add account ", p, .OpenAccountDialog)
     }
-    if s.ledger.accounts.is_empty() {
-        draw_empty_line(mut v, "empty-acct", "No accounts yet. ", p, .OpenAccountDialog, "Add account ")
-        return
-    }
-    v.col("acct-list", ui.Box { w: .Fill, h: .Hug, gap: 0.0 }) { mut v =>
-        for i in 0..s.ledger.accounts.len() {
-            let a = s.ledger.accounts[i].clone()
-            let selected = s.selected_row == i
-            let row_st = v.style(ui.Style {
-                bg: .Some(if selected { p.selected } else { ui.Color.clear() })
-                radius: 8.0
-                pad: ui.Insets.xy(8.0, 8.0)
-            })
-            v.col("acct-row-${i}", ui.Box { w: .Fill, h: .Hug, gap: 6.0, style: row_st }) { mut v =>
-                v.col("body", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
-                    // A phone has no room for the details beside the sparkline, so they get their own lines.
-                    let narrow = phone(v)
-                    v.row("head", ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
-                        v.col("copy", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
-                            v.row("name-line", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
-                                let name_st = v.style(ui.Style { font: ui.Font.sized(15.0, ui.FACE_MEDIUM), color: .Some(p.text) })
-                                v.text("name", pad(a.name), name_st)
-                                if !narrow { draw_account_marks(s, mut v, a, p) }
+    draw_panel(mut v, "acct-panel", p) { mut v =>
+        if s.ledger.accounts.is_empty() {
+            draw_empty_line(mut v, "empty-acct", "No accounts yet. ", p, .OpenAccountDialog, "Add account ")
+        } else {
+            v.col("acct-list", ui.Box { w: .Fill, h: .Hug, gap: 0.0 }) { mut v =>
+                for i in 0..s.ledger.accounts.len() {
+                    let a = s.ledger.accounts[i].clone()
+                    let selected = s.selected_row == i
+                    let row_st = v.style(ui.Style {
+                        bg: .Some(if selected { p.selected } else { ui.Color.clear() })
+                        radius: 8.0
+                        pad: ui.Insets.xy(8.0, 8.0)
+                    })
+                    v.col("acct-row-${i}", ui.Box { w: .Fill, h: .Hug, gap: 6.0, style: row_st }) { mut v =>
+                        v.col("body", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+                            // A phone has no room for the details beside the sparkline, so they get their own lines.
+                            let narrow = phone(v)
+                            v.row("head", ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
+                                v.col("copy", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+                                    v.row("name-line", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                                        let name_st = v.style(ui.Style { font: ui.Font.sized(15.0, ui.FACE_MEDIUM), color: .Some(p.text) })
+                                        v.text("name", pad(a.name), name_st)
+                                        if !narrow { draw_account_marks(s, mut v, a, p) }
+                                    }
+                                    if !narrow { draw_account_details(s, mut v, a, p, false) }
+                                }
+                                draw_balance_sparkline(s, mut v, a.id, p)
+                                let amt = v.style(ui.Style { font: ui.Font.sized(16.0, ui.FACE_TABULAR_MONO), color: .Some(p.text) })
+                                v.text("amt", pad(format_cents(account_balance(s.ledger, a.id))), amt)
                             }
-                            if !narrow { draw_account_details(s, mut v, a, p, false) }
+                            if narrow { draw_account_details(s, mut v, a, p, true) }
                         }
-                        draw_balance_sparkline(s, mut v, a.id, p)
-                        let amt = v.style(ui.Style { font: ui.Font.sized(16.0, ui.FACE_TABULAR_MONO), color: .Some(p.text) })
-                        v.text("amt", pad(format_cents(account_balance(s.ledger, a.id))), amt)
-                    }
-                    if narrow { draw_account_details(s, mut v, a, p, true) }
-                }
-                v.on_click(.PickAccount { id: a.id })
-                if selected && is_investment(a.kind) {
-                    draw_quiet_action(mut v, "pick-mkt", "Update value ", p, .PickInvestment { id: a.id })
-                }
-                if selected && takes_terms(a.kind) {
-                    v.row("terms-actions", ui.Box { h: .Hug, gap: 12.0, align: .Center }) { mut v =>
-                        for field in [TermsField.Rate, terms_amount_field(a.kind)] {
-                            if !terms_saved(a, field) { continue }
-                            let key = if field is .Rate { "edit-rate" } else { "edit-amount" }
-                            draw_quiet_action(mut v, key, terms_action(a, field), p, .EditTerms { id: a.id, field })
+                        v.on_click(.PickAccount { id: a.id })
+                        if selected && is_investment(a.kind) {
+                            draw_quiet_action(mut v, "pick-mkt", "Update value ", p, .PickInvestment { id: a.id })
+                        }
+                        if selected && takes_terms(a.kind) {
+                            v.row("terms-actions", ui.Box { h: .Hug, gap: 12.0, align: .Center }) { mut v =>
+                                for field in [TermsField.Rate, terms_amount_field(a.kind)] {
+                                    if !terms_saved(a, field) { continue }
+                                    let key = if field is .Rate { "edit-rate" } else { "edit-amount" }
+                                    draw_quiet_action(mut v, key, terms_action(a, field), p, .EditTerms { id: a.id, field })
+                                }
+                            }
                         }
                     }
                 }
@@ -897,15 +987,67 @@ priv fn draw_accounts(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
     }
 }
 
+/// Canvas y for each balance. Higher balances sit nearer the top. A flat series stays on the midline.
+pub fn sparkline_ys(series: Vec<i64>, h: f32) -> Vec<f32> {
+    let out: Vec<f32> = []
+    if series.is_empty() { return out }
+    let height = if std.f32.is_finite(h) && h > 0.0 { h } else { 24.0 }
+    let pad: f32 = 1.5
+    let inner = std.num.max(height - pad * 2.0, 1.0)
+    let low = series[0]
+    let high = series[0]
+    for cents in series {
+        low = std.num.min(low, cents)
+        high = std.num.max(high, cents)
+    }
+    if high == low {
+        let mid = height * 0.5
+        for _ in 0..series.len() { out.push(mid) }
+        return out
+    }
+    // f32 loses cents on large balances, so scale each day's distance from the lowest one.
+    let span = (high - low).to_f32()
+    for cents in series {
+        let t = (cents - low).to_f32() / span
+        out.push(pad + (1.0 - t) * inner)
+    }
+    out
+}
+
+priv fn paint_balance_sparkline(mut c: ui.canvas.Ctx, ys: Vec<f32>, w: f32, h: f32, ink: ui.Color, fill: ui.Color) {
+    let n = ys.len()
+    if n == 0 { return }
+    let pad: f32 = 1.5
+    let inner_w = std.num.max(w - pad * 2.0, 1.0)
+    let step = if n > 1 { inner_w / (n - 1).to_f32() } else { 0.0 }
+    let stroke = ui.canvas.StrokeStyle { width: 1.25, ink, caps: ui.CAP_ROUND }
+    if n == 1 {
+        let y = ys[0]
+        ui.canvas.Ctx.line(mut c, ui.canvas.Pt.new(pad, y), ui.canvas.Pt.new(w - pad, y), stroke)
+        return
+    }
+    let bottom = h - pad
+    for i in 1..n {
+        let x0 = pad + (i - 1).to_f32() * step
+        let x1 = pad + i.to_f32() * step
+        let y0 = ys[i - 1]
+        let y1 = ys[i]
+        ui.canvas.Ctx.tri_solid(mut c, ui.canvas.Pt.new(x0, y0), ui.canvas.Pt.new(x1, y1), ui.canvas.Pt.new(x1, bottom), fill, 0u32)
+        ui.canvas.Ctx.tri_solid(mut c, ui.canvas.Pt.new(x0, y0), ui.canvas.Pt.new(x1, bottom), ui.canvas.Pt.new(x0, bottom), fill, 0u32)
+        ui.canvas.Ctx.line(mut c, ui.canvas.Pt.new(x0, y0), ui.canvas.Pt.new(x1, y1), stroke)
+    }
+}
+
 priv fn draw_balance_sparkline(s: Model, mut v: ui.View<Msg>, id: i64, p: serumui.Palette) {
     let series = account_balance_series(s.ledger, id, s.today)
-    let low = series[0]
-    for cents in series { low = std.num.min(low, cents) }
-    // f32 loses cents on large balances, so plot each day's distance from the lowest one.
-    let values: Vec<f32> = []
-    for cents in series { values.push((cents - low).to_f32()) }
-    let quiet = serumui.Palette { accent: p.muted, ..p }
-    serumui.components.sparkline(mut v, "spark", values, if phone(v) { 60.0 } else { 90.0 }, 24.0, quiet)
+    let w: f32 = if phone(v) { 60.0 } else { 90.0 }
+    let h: f32 = 24.0
+    let ys = sparkline_ys(series, h)
+    let ink = p.muted
+    let fill = p.muted.with_alpha(0.16)
+    v.canvas_static("spark", ui.Size { w, h }) { mut c =>
+        paint_balance_sparkline(mut c, ys.clone(), w, h, ink, fill)
+    }
 }
 
 priv fn draw_account_dialog(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
@@ -1251,26 +1393,28 @@ priv fn live_pad_digit_msg(kind: PadKind, digit: u64) -> Msg {
 }
 
 priv fn draw_notes(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
-    v.col("notes-card", ui.Box { w: .Fill, h: .Hug, gap: 10.0 }) { mut v =>
-        if s.notes_doc is .Some(doc) && s.notes_pane is .Some(pane) {
-            text_editor(
-                mut v, "notes", "Notes ", doc, pane, s.journal,
-                serumui.components.TextEditorConfig {
-                    title: "Ledger notes "
-                    height: 160.0
-                    mono: false
-                    show_stats: false
-                    read_only: true
-                },
-                p
-            )
-        } else {
-            let miss = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: .Some(p.danger) })
-            v.text("notes-missing", "The notes editor could not be opened. ", miss)
-        }
-        labeled_field(mut v, "journal", "Note ", "Write here ", p, s.journal_draft, { move value => Msg.Journal { value } })
-        v.row("notes-actions", ui.Box { h: .Hug, gap: 12.0, align: .Center }) { mut v =>
-            draw_strong_action(mut v, "save-notes", "Save notes ", p, .SaveJournal)
+    draw_panel(mut v, "notes-panel", p) { mut v =>
+        v.col("notes-card", ui.Box { w: .Fill, h: .Hug, gap: 10.0 }) { mut v =>
+            if s.notes_doc is .Some(doc) && s.notes_pane is .Some(pane) {
+                text_editor(
+                    mut v, "notes", "Notes ", doc, pane, s.journal,
+                    serumui.components.TextEditorConfig {
+                        title: "Ledger notes "
+                        height: 160.0
+                        mono: false
+                        show_stats: false
+                        read_only: true
+                    },
+                    p
+                )
+            } else {
+                let miss = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: .Some(p.danger) })
+                v.text("notes-missing", "The notes editor could not be opened. ", miss)
+            }
+            labeled_field(mut v, "journal", "Note ", "Write here ", p, s.journal_draft, { move value => Msg.Journal { value } })
+            v.row("notes-actions", ui.Box { h: .Hug, gap: 12.0, align: .Center }) { mut v =>
+                draw_strong_action(mut v, "save-notes", "Save notes ", p, .SaveJournal)
+            }
         }
     }
 }
@@ -1358,6 +1502,30 @@ priv fn hairline(mut v: ui.View<Msg>, key: str, p: serumui.Palette) {
     v.rect(key, ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: st })
 }
 
+priv fn edge_rule(mut v: ui.View<Msg>, key: str, p: serumui.Palette) {
+    let st = v.style(ui.Style { bg: .Some(p.border) })
+    v.rect(key, ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: st })
+}
+
+priv fn edge_rule_v(mut v: ui.View<Msg>, key: str, p: serumui.Palette) {
+    let st = v.style(ui.Style { bg: .Some(p.border) })
+    v.rect(key, ui.Box { w: .Fixed { pt: 1.0 }, h: .Fill, style: st })
+}
+
+priv fn draw_panel(mut v: ui.View<Msg>, key: str, p: serumui.Palette, body: |mut ui.View<Msg>| -> ()) {
+    let st = v.style(ui.Style {
+        bg: .Some(p.raised)
+        border: .Some(p.border)
+        border_w: p.border_w
+        radius: 10.0
+        pad: ui.Insets.all(14.0)
+        clip_children: true
+    })
+    v.col(key, ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: st }) { mut v =>
+        body(mut v)
+    }
+}
+
 priv fn draw_amount_row(mut v: ui.View<Msg>, key: str, name: str, amount: str, tone: ui.Color, p: serumui.Palette) {
     v.row(key, ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center, pad: ui.Insets.xy(0.0, 8.0) }) { mut v =>
         let name_st = v.style(ui.Style { font: ui.Font.sized(14.0, ui.FACE_REGULAR), color: .Some(p.text) })
@@ -1431,7 +1599,7 @@ priv fn draw_rail_item(mut v: ui.View<Msg>, key: str, label: str, on: bool, p: s
     v.button_box(key, label, .Fill, .Fixed { pt: 32.0 }, st, move msg)
 }
 
-/// A rail item drawn tighter, so five labels fit across a phone.
+/// A rail item drawn tighter, so four labels fit across a phone.
 priv fn draw_dock_item(mut v: ui.View<Msg>, key: str, label: str, on: bool, p: serumui.Palette, move msg: Msg) {
     let st = v.style(ui.Style {
         bg: .Some(if on { p.selected } else { ui.Color.clear() })
@@ -1625,6 +1793,13 @@ pub fn apply(mut s: Model, move msg: Msg) {
             s.date_picker_open = false
         }
         .ToggleSidebar => s.sidebar_open = !s.sidebar_open
+        .OpenSettings => {
+            s.tab = 4
+            s.ledger_account = 0
+            s.selected_row = 0
+            s.void_armed = 0
+            close_settings_picker(mut s)
+        }
         .PickAccount { id } => {
             if id == last_picked {
                 show_ledger(mut s, id)
