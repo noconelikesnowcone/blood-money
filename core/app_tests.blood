@@ -191,7 +191,7 @@ test "sidebar toggle still flips the studio rail" {
     assert s.sidebar_open
 }
 
-test "a second click on an account opens its ledger" {
+test "a second click on an account opens its page on Accounts" {
     let s = boot_sample("2026-12-29")
     apply(mut s, .Tab { ix: 2 })
     apply(mut s, .PickAccount { id: 1 })
@@ -201,11 +201,40 @@ test "a second click on an account opens its ledger" {
     assert s.tab == 2
     assert s.selected_row == 1
     apply(mut s, .PickAccount { id: 2 })
-    assert s.tab == 1
+    assert s.tab == 2
     assert s.ledger_account == 2
-    assert s.selected_row == 0
-    apply(mut s, .AllEntries)
+    apply(mut s, .Tab { ix: 1 })
     assert s.tab == 1
+    assert s.ledger_account == 0
+}
+
+test "Back returns to the accounts list and Forward restores the account page" {
+    let s = boot_sample("2026-12-29")
+    apply(mut s, .Tab { ix: 2 })
+    apply(mut s, .PickAccount { id: 1 })
+    apply(mut s, .PickAccount { id: 1 })
+    assert s.tab == 2
+    assert s.ledger_account == 1
+    apply(mut s, .NavBack)
+    assert s.tab == 2
+    assert s.ledger_account == 0
+    apply(mut s, .NavForward)
+    assert s.tab == 2
+    assert s.ledger_account == 1
+}
+
+test "Next opens the following account and Back returns to the previous account" {
+    let s = boot_sample("2026-12-29")
+    apply(mut s, .Tab { ix: 2 })
+    apply(mut s, .PickAccount { id: 1 })
+    apply(mut s, .PickAccount { id: 1 })
+    apply(mut s, .NextAccount)
+    assert s.tab == 2
+    assert s.ledger_account == 2
+    apply(mut s, .NavBack)
+    assert s.ledger_account == 1
+    apply(mut s, .NavBack)
+    assert s.tab == 2
     assert s.ledger_account == 0
 }
 
@@ -671,9 +700,10 @@ test "account actions follow the selected account, and a card's ledger starts en
     apply(mut s, .PickAccount { id: 2 })
     assert s.tab == 2
     apply(mut s, .PickAccount { id: 2 })
-    assert s.tab == 1
+    assert s.tab == 2
     assert s.ledger_account == 2
     apply(mut s, .OpenEntryDialog)
+    assert s.tab == 2
     assert s.account_ix == 1
     assert s.entry_rate == "24.99"
 }

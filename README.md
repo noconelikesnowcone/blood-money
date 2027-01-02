@@ -8,7 +8,7 @@ The native app stores the ledger in SQLite. A browser preview of the same Blood 
 
 - See net worth, this month's income and spending, and spending by category
 - Browse the ledger, add an entry, mark it pending or posted, edit it for a correction, and void an entry
-- See each account's last 30 days as a relative balance sparkline, and click an account twice to open its own ledger
+- See each account's last 30 days as a relative balance sparkline, and click an account twice to open its own page on Accounts
 - Add checking, savings, petty cash, credit, gift card, digital cash, or investment accounts, each marked with its own icon
 - Update an investment account's market value
 - Keep a savings account's interest rate and minimum balance, and a credit card's interest rate and limit
@@ -30,7 +30,7 @@ Gift cards hold a stored amount that spending and transfers out use up. The rema
 
 Each live entry is pending or posted. New entries start posted. Pending entries still change balances and monthly totals. Existing ledger files load as posted. Edit opens the same entry sheet so amount, payee, category, date, accounts, note, and status can be corrected.
 
-Overview and Accounts put a kind icon to the left of each account name: a bank for checking, a piggy bank for savings, a wallet for petty cash, a credit card for credit, a gift for a gift card, a phone for digital cash, and a rising chart for investment. The Add account chips use the same icons. Each row on Accounts has a sparkline of that account's end-of-day balance over the last 30 days, ending at the current balance. The line shows relative balance, not daily activity: each account is scaled to its own low and high so a rise or fall fills the plot, and a flat balance stays level. Credit accounts plot debt. The ledger keeps no history of market values, so updating an investment moves its whole line to the new value. The first click on an account selects it, and a second click opens the ledger with only that account's entries, including transfers in or out and voided entries. All entries, or any tab, returns to the full ledger.
+Overview and Accounts put a kind icon to the left of each account name: a bank for checking, a piggy bank for savings, a wallet for petty cash, a credit card for credit, a gift for a gift card, a phone for digital cash, and a rising chart for investment. The Add account chips use the same icons. Each row on Accounts has a sparkline of that account's end-of-day balance over the last 30 days, ending at the current balance. The line shows relative balance, not daily activity: each account is scaled to its own low and high so a rise or fall fills the plot, and a flat balance stays level. Credit accounts plot debt. The ledger keeps no history of market values, so updating an investment moves its whole line to the new value. The first click on an account selects it, and a second click opens that account's page on Accounts, with only that account's entries, including transfers in or out and voided entries. The header title is the account name. Back returns to the accounts list, or to the previous account after Next. Forward restores the page Back left. Previous and Next move to the neighboring account. Alt+Left and Alt+Right also go Back and Forward. The Ledger tab shows every entry.
 
 Amounts are stored as integer cents. The first launch asks whether to start with a clean ledger or load the labeled sample. A sample ledger can be cleared later with Start clean.
 
