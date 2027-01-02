@@ -724,8 +724,111 @@ priv fn draw_account_summary(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) 
     }
 }
 
+priv fn icon_stroke(ink: ui.Color) -> ui.canvas.StrokeStyle {
+    ui.canvas.StrokeStyle { width: 1.25, ink, caps: ui.CAP_ROUND }
+}
+
+priv fn paint_icon_rect(mut c: ui.canvas.Ctx, x0: f32, y0: f32, x1: f32, y1: f32, stroke: ui.canvas.StrokeStyle) {
+    ui.canvas.Ctx.line(mut c, ui.canvas.Pt.new(x0, y0), ui.canvas.Pt.new(x1, y0), stroke)
+    ui.canvas.Ctx.line(mut c, ui.canvas.Pt.new(x1, y0), ui.canvas.Pt.new(x1, y1), stroke)
+    ui.canvas.Ctx.line(mut c, ui.canvas.Pt.new(x1, y1), ui.canvas.Pt.new(x0, y1), stroke)
+    ui.canvas.Ctx.line(mut c, ui.canvas.Pt.new(x0, y1), ui.canvas.Pt.new(x0, y0), stroke)
+}
+
+priv fn fill_icon_rect(mut c: ui.canvas.Ctx, x0: f32, y0: f32, x1: f32, y1: f32, ink: ui.Color) {
+    ui.canvas.Ctx.tri_solid(mut c, ui.canvas.Pt.new(x0, y0), ui.canvas.Pt.new(x1, y0), ui.canvas.Pt.new(x1, y1), ink, 0u32)
+    ui.canvas.Ctx.tri_solid(mut c, ui.canvas.Pt.new(x0, y0), ui.canvas.Pt.new(x1, y1), ui.canvas.Pt.new(x0, y1), ink, 0u32)
+}
+
+priv fn paint_checking_icon(mut c: ui.canvas.Ctx, ink: ui.Color) {
+    let stroke = icon_stroke(ink)
+    ui.canvas.Ctx.line(mut c, ui.canvas.Pt.new(2.0, 6.2), ui.canvas.Pt.new(8.0, 2.2), stroke)
+    ui.canvas.Ctx.line(mut c, ui.canvas.Pt.new(8.0, 2.2), ui.canvas.Pt.new(14.0, 6.2), stroke)
+    ui.canvas.Ctx.line(mut c, ui.canvas.Pt.new(2.4, 6.6), ui.canvas.Pt.new(13.6, 6.6), stroke)
+    ui.canvas.Ctx.line(mut c, ui.canvas.Pt.new(4.4, 7.4), ui.canvas.Pt.new(4.4, 12.0), stroke)
+    ui.canvas.Ctx.line(mut c, ui.canvas.Pt.new(8.0, 7.4), ui.canvas.Pt.new(8.0, 12.0), stroke)
+    ui.canvas.Ctx.line(mut c, ui.canvas.Pt.new(11.6, 7.4), ui.canvas.Pt.new(11.6, 12.0), stroke)
+    ui.canvas.Ctx.line(mut c, ui.canvas.Pt.new(2.2, 13.0), ui.canvas.Pt.new(13.8, 13.0), stroke)
+}
+
+priv fn paint_savings_icon(mut c: ui.canvas.Ctx, ink: ui.Color) {
+    let stroke = icon_stroke(ink)
+    ui.canvas.Ctx.arc(mut c, ui.canvas.Pt.new(7.4, 8.8), 4.3, 0.0, 6.2831855, stroke)
+    ui.canvas.Ctx.arc(mut c, ui.canvas.Pt.new(12.0, 9.0), 1.5, 0.0, 6.2831855, stroke)
+    ui.canvas.Ctx.line(mut c, ui.canvas.Pt.new(5.4, 5.0), ui.canvas.Pt.new(6.6, 3.4), stroke)
+    ui.canvas.Ctx.line(mut c, ui.canvas.Pt.new(6.6, 3.4), ui.canvas.Pt.new(7.8, 5.2), stroke)
+    ui.canvas.Ctx.line(mut c, ui.canvas.Pt.new(6.2, 4.6), ui.canvas.Pt.new(8.6, 4.6), stroke)
+    ui.canvas.Ctx.line(mut c, ui.canvas.Pt.new(5.2, 12.6), ui.canvas.Pt.new(5.2, 14.0), stroke)
+    ui.canvas.Ctx.line(mut c, ui.canvas.Pt.new(9.4, 12.6), ui.canvas.Pt.new(9.4, 14.0), stroke)
+    fill_icon_rect(mut c, 7.0, 8.4, 7.8, 9.2, ink)
+}
+
+priv fn paint_cash_icon(mut c: ui.canvas.Ctx, ink: ui.Color) {
+    let stroke = icon_stroke(ink)
+    paint_icon_rect(mut c, 2.2, 4.4, 13.8, 13.0, stroke)
+    ui.canvas.Ctx.line(mut c, ui.canvas.Pt.new(2.2, 7.0), ui.canvas.Pt.new(13.8, 7.0), stroke)
+    ui.canvas.Ctx.arc(mut c, ui.canvas.Pt.new(11.4, 10.0), 1.3, 0.0, 6.2831855, stroke)
+}
+
+priv fn paint_credit_icon(mut c: ui.canvas.Ctx, ink: ui.Color) {
+    let stroke = icon_stroke(ink)
+    paint_icon_rect(mut c, 1.8, 4.0, 14.2, 12.2, stroke)
+    fill_icon_rect(mut c, 1.8, 6.0, 14.2, 8.0, ink.with_alpha(0.7))
+    paint_icon_rect(mut c, 3.4, 9.0, 6.2, 10.8, stroke)
+}
+
+priv fn paint_gift_icon(mut c: ui.canvas.Ctx, ink: ui.Color) {
+    let stroke = icon_stroke(ink)
+    paint_icon_rect(mut c, 3.0, 7.0, 13.0, 13.4, stroke)
+    paint_icon_rect(mut c, 2.4, 5.2, 13.6, 7.2, stroke)
+    ui.canvas.Ctx.line(mut c, ui.canvas.Pt.new(8.0, 5.2), ui.canvas.Pt.new(8.0, 13.4), stroke)
+    ui.canvas.Ctx.line(mut c, ui.canvas.Pt.new(5.4, 5.2), ui.canvas.Pt.new(8.0, 2.6), stroke)
+    ui.canvas.Ctx.line(mut c, ui.canvas.Pt.new(8.0, 2.6), ui.canvas.Pt.new(10.6, 5.2), stroke)
+}
+
+priv fn paint_phone_icon(mut c: ui.canvas.Ctx, ink: ui.Color) {
+    let stroke = icon_stroke(ink)
+    paint_icon_rect(mut c, 4.6, 1.8, 11.4, 14.2, stroke)
+    ui.canvas.Ctx.line(mut c, ui.canvas.Pt.new(6.6, 3.4), ui.canvas.Pt.new(9.4, 3.4), stroke)
+    ui.canvas.Ctx.line(mut c, ui.canvas.Pt.new(7.0, 12.6), ui.canvas.Pt.new(9.0, 12.6), stroke)
+}
+
+priv fn paint_investment_icon(mut c: ui.canvas.Ctx, ink: ui.Color) {
+    let stroke = icon_stroke(ink)
+    ui.canvas.Ctx.line(mut c, ui.canvas.Pt.new(2.4, 2.8), ui.canvas.Pt.new(2.4, 13.4), stroke)
+    ui.canvas.Ctx.line(mut c, ui.canvas.Pt.new(2.4, 13.4), ui.canvas.Pt.new(13.8, 13.4), stroke)
+    ui.canvas.Ctx.line(mut c, ui.canvas.Pt.new(3.6, 11.0), ui.canvas.Pt.new(6.6, 8.2), stroke)
+    ui.canvas.Ctx.line(mut c, ui.canvas.Pt.new(6.6, 8.2), ui.canvas.Pt.new(9.2, 9.6), stroke)
+    ui.canvas.Ctx.line(mut c, ui.canvas.Pt.new(9.2, 9.6), ui.canvas.Pt.new(13.2, 4.2), stroke)
+    ui.canvas.Ctx.line(mut c, ui.canvas.Pt.new(10.8, 4.2), ui.canvas.Pt.new(13.2, 4.2), stroke)
+    ui.canvas.Ctx.line(mut c, ui.canvas.Pt.new(13.2, 4.2), ui.canvas.Pt.new(13.2, 6.6), stroke)
+}
+
+/// Bank, piggy bank, wallet, card, gift, phone, and rising chart, one mark per account kind.
+pub fn paint_account_kind_icon(mut c: ui.canvas.Ctx, kind: AccountKind, ink: ui.Color) {
+    match kind {
+        .Checking => paint_checking_icon(mut c, ink)
+        .Savings => paint_savings_icon(mut c, ink)
+        .Cash => paint_cash_icon(mut c, ink)
+        .Credit => paint_credit_icon(mut c, ink)
+        .GiftCard => paint_gift_icon(mut c, ink)
+        .DigitalCash => paint_phone_icon(mut c, ink)
+        .Investment => paint_investment_icon(mut c, ink)
+    }
+}
+
+priv fn draw_account_kind_icon(mut v: ui.View<Msg>, kind: AccountKind, ink: ui.Color) {
+    v.stack("kind-mark", ui.Box { w: .Fixed { pt: 16.0 }, h: .Fixed { pt: 16.0 } }) { mut v =>
+        v.decorative()
+        v.canvas_static("kind-icon", ui.Size { w: 16.0, h: 16.0 }) { mut c =>
+            paint_account_kind_icon(mut c, kind, ink)
+        }
+    }
+}
+
 priv fn draw_account_summary_row(s: Model, mut v: ui.View<Msg>, key: str, a: Account, p: serumui.Palette) {
-    v.row(key, ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center, pad: ui.Insets.xy(0.0, 8.0) }) { mut v =>
+    v.row(key, ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center, pad: ui.Insets.xy(0.0, 8.0) }) { mut v =>
+        draw_account_kind_icon(mut v, a.kind, p.muted)
         v.col("copy", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
             v.row("name-line", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
                 let name_st = v.style(ui.Style { font: ui.Font.sized(14.0, ui.FACE_REGULAR), color: .Some(p.text) })
@@ -968,6 +1071,7 @@ priv fn draw_accounts(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
                             // A phone has no room for the details beside the sparkline, so they get their own lines.
                             let narrow = phone(v)
                             v.row("head", ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
+                                draw_account_kind_icon(mut v, a.kind, p.muted)
                                 v.col("copy", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
                                     v.row("name-line", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
                                         let name_st = v.style(ui.Style { font: ui.Font.sized(15.0, ui.FACE_MEDIUM), color: .Some(p.text) })
@@ -1075,10 +1179,17 @@ priv fn draw_account_dialog(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
         }
         labeled_field(mut v, "acct-name", "Name ", "Account name ", p, s.new_account_name, { move value => Msg.NewAccountName { value } })
         section_label(mut v, "kind-lab", "Kind ", p)
-        v.row("kinds", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+        v.col("kinds", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
             let kinds = ["Checking ", "Savings ", "Petty cash ", "Credit ", "Gift card ", "Digital cash ", "Investment "]
-            for i in 0..kinds.len() {
-                draw_chip(mut v, "kind-${i}", kinds[i], s.account_kind_ix == i, p, .AccountKind { ix: i })
+            v.row("kinds-0", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+                for i in 0..4 {
+                    draw_kind_chip(mut v, "kind-${i}", kinds[i], kind_from_ix(i), s.account_kind_ix == i, p, .AccountKind { ix: i })
+                }
+            }
+            v.row("kinds-1", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+                for i in 4..kinds.len() {
+                    draw_kind_chip(mut v, "kind-${i}", kinds[i], kind_from_ix(i), s.account_kind_ix == i, p, .AccountKind { ix: i })
+                }
             }
         }
         if takes_terms(kind) {
@@ -1588,6 +1699,26 @@ priv fn draw_day_chip(mut v: ui.View<Msg>, key: str, label: str, on: bool, p: se
         pad: ui.Insets.xy(6.0, 4.0)
     })
     v.button_box(key, label, .Fill, .Fixed { pt: 28.0 }, st, move msg)
+}
+
+priv fn draw_kind_chip(mut v: ui.View<Msg>, key: str, label: str, kind: AccountKind, on: bool, p: serumui.Palette, move msg: Msg) {
+    let ink = if on { p.text } else { p.muted }
+    let st = v.style(ui.Style {
+        bg: .Some(if on { p.raised } else { ui.Color.clear() })
+        hover_bg: .Some(p.selected)
+        pressed_bg: .Some(p.text.with_alpha(0.14))
+        radius: 8.0
+    })
+    let lab = v.style(ui.Style {
+        font: ui.Font.sized(12.0, if on { ui.FACE_SEMIBOLD } else { ui.FACE_MEDIUM })
+        color: .Some(ink)
+    })
+    v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: 26.0 }, gap: 6.0, align: .Center, pad: ui.Insets.xy(8.0, 4.0), style: st }) { mut v =>
+        draw_account_kind_icon(mut v, kind, ink)
+        v.text("lab", label, lab)
+        v.on_click(move msg)
+        v.describe_click_label(label)
+    }
 }
 
 priv fn draw_chip(mut v: ui.View<Msg>, key: str, label: str, on: bool, p: serumui.Palette, move msg: Msg) {
