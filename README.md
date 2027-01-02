@@ -18,6 +18,8 @@ The screens use Serum UI on the Crimson Nocturne palette. Wide windows use the S
 
 Investment accounts keep a market value and count that value toward net worth. Credit accounts keep a debt balance: spending raises the debt, and a transfer to the card is a payment that reduces it. Existing Cash accounts are shown as petty cash. Digital cash covers balances such as Apple Cash.
 
+Gift cards hold a stored amount that spending and transfers out use up. The remaining balance stays on Accounts, including `$0.00`, and cannot go below zero. Income on the card, or a transfer to it, reloads it. Adding, editing, or voiding an entry is refused with a short message when it would take the card below zero, such as voiding a reload that has already been spent. Pending entries count toward the remaining balance.
+
 Each live entry is pending or posted. New entries start posted. Pending entries still change balances and monthly totals. Existing ledger files load as posted. Edit opens the same entry sheet so amount, payee, category, date, accounts, note, and status can be corrected.
 
 Amounts are stored as integer cents. The first launch asks whether to start with a clean ledger or load the labeled sample. A sample ledger can be cleared later with Start clean.

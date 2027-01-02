@@ -46,6 +46,8 @@ pub enum LedgerError {
     SameAccount
     BadAmount
     EmptyPayee
+    NegativeGiftCard
+    GiftCardShort
 }
 
 pub fn empty_ledger() -> Ledger {
@@ -82,6 +84,10 @@ pub fn is_investment(kind: AccountKind) -> bool {
 
 pub fn is_credit(kind: AccountKind) -> bool {
     kind is .Credit
+}
+
+pub fn is_gift_card(kind: AccountKind) -> bool {
+    kind is .GiftCard
 }
 
 pub fn entry_label(kind: EntryKind) -> str {
@@ -129,6 +135,7 @@ pub fn add_account(mut ledger: Ledger, name: str, kind: AccountKind, opening_cen
     for a in ledger.accounts {
         if std.text.eq_ignore_ascii_case(a.name, trimmed) { fail .DuplicateAccount }
     }
+    if is_gift_card(kind) && opening_cents < 0 { fail .NegativeGiftCard }
     let id = ledger.next_account_id
     ledger.next_account_id += 1
     ledger.accounts.push(Account {
@@ -152,6 +159,7 @@ pub fn add_entry(
     occurred_on: str,
 ) -> i64 fails { LedgerError } {
     let fields = checked_entry(ledger, kind, account_id, to_account_id, amount_cents, category, payee, note, occurred_on)?
+    if !gift_cards_covered(ledger, 0, fields.kind, fields.account_id, fields.to_account_id, fields.amount_cents) { fail .GiftCardShort }
     let id = ledger.next_entry_id
     ledger.next_entry_id += 1
     ledger.entries.push(Entry {
@@ -187,6 +195,7 @@ pub fn update_entry(
     for i in 0..ledger.entries.len() {
         if ledger.entries[i].id == id {
             if ledger.entries[i].voided { return false }
+            if !gift_cards_covered(ledger, id, fields.kind, fields.account_id, fields.to_account_id, fields.amount_cents) { fail .GiftCardShort }
             ledger.entries[i].kind = fields.kind
             ledger.entries[i].account_id = fields.account_id
             ledger.entries[i].to_account_id = fields.to_account_id
@@ -213,7 +222,9 @@ pub fn set_entry_status(mut ledger: Ledger, id: i64, status: EntryStatus) -> boo
     false
 }
 
+/// Returns false when the entry is missing or `void_overdraws_gift_card` blocks it.
 pub fn void_entry(mut ledger: Ledger, id: i64) -> bool {
+    if void_overdraws_gift_card(ledger, id) { return false }
     for i in 0..ledger.entries.len() {
         if ledger.entries[i].id == id {
             ledger.entries[i].voided = true
@@ -221,6 +232,34 @@ pub fn void_entry(mut ledger: Ledger, id: i64) -> bool {
         }
     }
     false
+}
+
+/// True when voiding this entry would take back a reload the gift card has already spent.
+pub fn void_overdraws_gift_card(ledger: Ledger, id: i64) -> bool {
+    !gift_cards_covered(ledger, id, .Spend, 0, 0, 0)
+}
+
+/// Checks gift cards as if entry `old_id` were replaced by the given entry. An `old_id` of 0 adds
+/// a new entry, and an amount of 0 removes the old one. A card that an older file left below zero
+/// may still be paid up or corrected, but not lowered further.
+priv fn gift_cards_covered(ledger: Ledger, old_id: i64, kind: EntryKind, account_id: i64, to_account_id: i64, amount_cents: i64) -> bool {
+    for a in ledger.accounts {
+        if !is_gift_card(a.kind) { continue }
+        let change = asset_change(kind, account_id, to_account_id, amount_cents, a.id)
+        if entry_by_id(ledger, old_id) is .Some(old) {
+            if !old.voided { change -= asset_change(old.kind, old.account_id, old.to_account_id, old.amount_cents, a.id) }
+        }
+        if change < 0 && account_balance(ledger, a.id) + change < 0 { return false }
+    }
+    true
+}
+
+priv fn asset_change(kind: EntryKind, account_id: i64, to_account_id: i64, amount_cents: i64, id: i64) -> i64 {
+    match kind {
+        .Spend => if account_id == id { -amount_cents } else { 0 }
+        .Income => if account_id == id { amount_cents } else { 0 }
+        .Transfer => if account_id == id { -amount_cents } else if to_account_id == id { amount_cents } else { 0 }
+    }
 }
 
 pub fn entry_by_id(ledger: Ledger, id: i64) -> Option<Entry> {
@@ -460,5 +499,7 @@ pub fn ledger_error_text(err: LedgerError) -> str {
         .SameAccount => "Pick two different accounts for a transfer."
         .BadAmount => "Amount must be greater than zero."
         .EmptyPayee => "Enter who was paid or who paid you."
+        .NegativeGiftCard => "A gift card cannot start below $0.00."
+        .GiftCardShort => "That would take the gift card below $0.00."
     }
 }
