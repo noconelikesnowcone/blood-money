@@ -302,3 +302,203 @@ test "future dates cannot be saved on an entry" {
     assert s.entry_dialog
     assert s.error == "Pick today or an earlier date."
 }
+
+priv fn type_terms(mut s: Model, digits: [u64]) {
+    for digit in digits { apply(mut s, .TermsDigit { digit }) }
+}
+
+priv fn card_model(opening: i64, limit: i64) -> Model {
+    let ledger = empty_ledger()
+    ledger.accounts.push(Account { id: 1, name: "Checking", kind: .Checking, opening_cents: 500000 })
+    ledger.accounts.push(Account { id: 2, name: "Visa", kind: .Credit, opening_cents: opening, interest_bps: 2499, limit_cents: limit, rate_set: true })
+    ledger.accounts.push(Account { id: 3, name: "Amex", kind: .Credit, opening_cents: 0, interest_bps: 1999, limit_cents: 300000, rate_set: true })
+    ledger.next_account_id = 4
+    boot("2026-12-29", move ledger, false)
+}
+
+test "a new savings account needs a rate and a minimum" {
+    let s = boot_clean("2026-12-29")
+    apply(mut s, .OpenAccountDialog)
+    apply(mut s, .AccountKind { ix: 1 })
+    apply(mut s, .NewAccountName { value: "Rainy day" })
+    apply(mut s, .SaveAccount)
+    assert s.error == "Enter an interest rate."
+    apply(mut s, .Rate { value: "4.25" })
+    apply(mut s, .SaveAccount)
+    assert s.error == "Enter a minimum balance. Use 0 for none."
+    assert s.account_dialog
+    assert s.ledger.accounts.is_empty()
+    type_terms(mut s, [0])
+    apply(mut s, .SaveAccount)
+    assert !s.account_dialog
+    assert s.ledger.accounts[0].interest_bps == 425
+    assert account_terms(s, s.ledger.accounts[0]) == "4.25% · Min $0.00"
+}
+
+test "a new credit account needs a rate and a limit above zero" {
+    let s = boot_clean("2026-12-29")
+    apply(mut s, .OpenAccountDialog)
+    apply(mut s, .AccountKind { ix: 3 })
+    apply(mut s, .NewAccountName { value: "Visa" })
+    apply(mut s, .Opening { value: "1600" })
+    apply(mut s, .Rate { value: "24.99" })
+    apply(mut s, .SaveAccount)
+    assert s.error == "Enter a credit limit."
+    type_terms(mut s, [0])
+    apply(mut s, .SaveAccount)
+    assert s.error == "The credit limit must be greater than zero."
+    apply(mut s, .TermsBack)
+    type_terms(mut s, [5, 0, 0, 0])
+    apply(mut s, .Rate { value: "" })
+    apply(mut s, .SaveAccount)
+    assert s.error == "Enter an interest rate."
+    assert s.ledger.accounts.is_empty()
+    apply(mut s, .Rate { value: "24.99" })
+    apply(mut s, .SaveAccount)
+    assert !s.account_dialog
+    assert s.dirty
+    assert account_terms(s, s.ledger.accounts[0]) == "24.99% · Limit $5,000.00 · 32% used"
+}
+
+test "switching the account kind drops a half-typed rate and limit" {
+    let s = boot_clean("2026-12-29")
+    apply(mut s, .OpenAccountDialog)
+    apply(mut s, .AccountKind { ix: 1 })
+    apply(mut s, .Rate { value: "4.25" })
+    type_terms(mut s, [5])
+    apply(mut s, .AccountKind { ix: 3 })
+    assert s.rate.is_empty()
+    assert s.terms_amount.is_empty()
+    apply(mut s, .AccountKind { ix: 0 })
+    apply(mut s, .NewAccountName { value: "Checking" })
+    apply(mut s, .SaveAccount)
+    assert !s.account_dialog
+}
+
+test "saved rates, limits, and minimums can be changed later" {
+    let s = boot_sample("2026-12-29")
+    apply(mut s, .EditTerms { id: 2, field: .Rate })
+    assert s.terms_dialog
+    assert s.rate == "4.25"
+    apply(mut s, .Rate { value: "" })
+    apply(mut s, .SaveTerms)
+    assert s.terms_dialog
+    assert s.ledger.accounts[1].interest_bps == 425
+    apply(mut s, .Rate { value: "3.9" })
+    apply(mut s, .SaveTerms)
+    assert !s.terms_dialog
+    assert s.dirty
+    assert !s.sample
+    assert s.ledger.accounts[1].interest_bps == 390
+    apply(mut s, .EditTerms { id: 2, field: .Minimum })
+    assert s.terms_amount == "500.00"
+    type_terms(mut s, [7, 5])
+    apply(mut s, .SaveTerms)
+    assert s.ledger.accounts[1].min_balance_cents == 7500
+}
+
+test "utilization and the over-limit flag follow debt and the limit" {
+    let s = card_model(499900, 500000)
+    assert utilization_text(s.ledger, 2) == "99% used"
+    apply(mut s, .OpenEntryDialog)
+    apply(mut s, .Account { ix: 1 })
+    apply(mut s, .Amount { value: "1.01" })
+    apply(mut s, .Payee { value: "Cafe" })
+    apply(mut s, .SaveEntry)
+    assert credit_over_limit(s.ledger, 2)
+    assert utilization_text(s.ledger, 2) == "101% used"
+    apply(mut s, .EditTerms { id: 2, field: .Limit })
+    type_terms(mut s, [1, 0, 0, 0, 0])
+    apply(mut s, .SaveTerms)
+    assert !credit_over_limit(s.ledger, 2)
+    assert utilization_text(s.ledger, 2) == "50% used"
+}
+
+test "the lowest card rate and highest savings rate move when rates change" {
+    let s = card_model(0, 500000)
+    assert !is_lowest_rate(s.ledger, s.ledger.accounts[1])
+    assert is_lowest_rate(s.ledger, s.ledger.accounts[2])
+    apply(mut s, .EditTerms { id: 2, field: .Rate })
+    apply(mut s, .Rate { value: "19.99" })
+    apply(mut s, .SaveTerms)
+    assert is_lowest_rate(s.ledger, s.ledger.accounts[1])
+    assert is_lowest_rate(s.ledger, s.ledger.accounts[2])
+    let house = add_account(mut s.ledger, "House", .Savings, 0)?
+    let trip = add_account(mut s.ledger, "Trip", .Savings, 0)?
+    assert !is_highest_rate(s.ledger, s.ledger.accounts[3])
+    assert set_interest_rate(mut s.ledger, house, 400)
+    assert set_interest_rate(mut s.ledger, trip, 350)
+    assert is_highest_rate(s.ledger, s.ledger.accounts[3])
+    apply(mut s, .EditTerms { id: trip, field: .Rate })
+    apply(mut s, .Rate { value: "4.5" })
+    apply(mut s, .SaveTerms)
+    assert !is_highest_rate(s.ledger, s.ledger.accounts[3])
+    assert is_highest_rate(s.ledger, s.ledger.accounts[4])
+}
+
+test "an older card asks for its rate and limit" {
+    let s = boot_clean("2026-12-29")
+    let card = add_account(mut s.ledger, "Older card", .Credit, 5000)?
+    assert account_terms(s, s.ledger.accounts[0]).is_empty()
+    assert utilization_text(s.ledger, card).is_empty()
+    assert !is_lowest_rate(s.ledger, s.ledger.accounts[0])
+    apply(mut s, .OpenEntryDialog)
+    assert s.entry_rate.is_empty()
+    apply(mut s, .Amount { value: "12.00" })
+    apply(mut s, .Payee { value: "Cafe" })
+    apply(mut s, .SaveEntry)
+    assert !s.entry_dialog
+    assert ledger_meta(s, s.ledger.entries[0]) == "2026-12-29 · Spend "
+    apply(mut s, .EditTerms { id: card, field: .Rate })
+    apply(mut s, .Rate { value: "24.99" })
+    apply(mut s, .SaveTerms)
+    assert ledger_meta(s, s.ledger.entries[0]) == "2026-12-29 · Spend · 24.99% "
+}
+
+test "a credit entry starts with the card rate and can save its own" {
+    let s = card_model(0, 500000)
+    apply(mut s, .OpenEntryDialog)
+    assert s.entry_card == 0
+    apply(mut s, .Account { ix: 1 })
+    assert s.entry_rate == "24.99"
+    apply(mut s, .Amount { value: "12.00" })
+    apply(mut s, .Payee { value: "Cafe" })
+    apply(mut s, .EntryRate { value: "" })
+    apply(mut s, .SaveEntry)
+    assert s.entry_dialog
+    assert s.error == "Enter an interest rate."
+    assert s.ledger.entries.is_empty()
+    apply(mut s, .EntryRate { value: "9.9" })
+    apply(mut s, .SaveEntry)
+    assert !s.entry_dialog
+    assert s.ledger.entries[0].interest_bps == 990
+    assert s.ledger.accounts[1].interest_bps == 2499
+    apply(mut s, .EditTerms { id: 2, field: .Rate })
+    apply(mut s, .Rate { value: "29.99" })
+    apply(mut s, .SaveTerms)
+    assert s.ledger.entries[0].interest_bps == 990
+    apply(mut s, .EditEntry { id: 1 })
+    assert s.entry_rate == "9.90"
+    apply(mut s, .Account { ix: 2 })
+    assert s.entry_rate == "19.99"
+    apply(mut s, .Account { ix: 1 })
+    assert s.entry_rate == "9.90"
+    apply(mut s, .SaveEntry)
+    assert s.ledger.entries[0].interest_bps == 990
+}
+
+test "a transfer takes the rate of the card it touches" {
+    let s = card_model(0, 500000)
+    apply(mut s, .OpenEntryDialog)
+    apply(mut s, .Kind { ix: 2 })
+    assert s.entry_card == 2
+    assert s.entry_rate == "24.99"
+    apply(mut s, .ToAccount { ix: 2 })
+    assert s.entry_rate == "19.99"
+    apply(mut s, .Account { ix: 1 })
+    assert s.entry_rate == "24.99"
+    apply(mut s, .Kind { ix: 0 })
+    apply(mut s, .Account { ix: 0 })
+    assert s.entry_card == 0
+    assert s.entry_rate.is_empty()
+}

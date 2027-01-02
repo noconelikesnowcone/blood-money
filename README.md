@@ -10,6 +10,8 @@ The native app stores the ledger in SQLite. A browser preview of the same Blood 
 - Browse the ledger, add an entry, mark it pending or posted, edit it for a correction, and void an entry
 - Add checking, savings, petty cash, credit, gift card, digital cash, or investment accounts
 - Update an investment account's market value
+- Keep a savings account's interest rate and minimum balance, and a credit card's interest rate and limit
+- See how much of each credit limit is used, which cards are over their limit, and which accounts have the lowest card rate and the highest savings rate
 - Record a spend, income, or transfer with a money pad, payee, category, nearby date, and note
 - Open the Notes tab for the multiline ledger notes editor
 - Use Studio on laptops and desktops, and Desk on phones
@@ -17,6 +19,10 @@ The native app stores the ledger in SQLite. A browser preview of the same Blood 
 The screens use Serum UI on the Crimson Nocturne palette. Wide windows use the Studio layout: a side rail, KPI cards, and tables. Narrow windows use the Desk layout: a bento overview and floating dock, with a spotlight navbar on wider phones and tablets. Add account and Add entry each open a Serum UI `sheet`. The entry sheet stays compact: the amount pad and date strip stay closed until tapped, accounts use dropdowns, and Studio collapses the left rail with a sidebar icon. Money values use a 10-digit pad that also accepts the keyboard. Dates default to today. The closed date reads today, yesterday, or a localized date. The scrolling day strip opens when the date is tapped and closes after a day is chosen. The Notes tab uses Serum UI `text_editor`. Blood 0.0.27 draws that editor but does not route typing into it, so the Notes tab saves a draft into the editor.
 
 Investment accounts keep a market value and count that value toward net worth. Credit accounts keep a debt balance: spending raises the debt, and a transfer to the card is a payment that reduces it. Existing Cash accounts are shown as petty cash. Digital cash covers balances such as Apple Cash.
+
+Adding a savings account asks for an interest rate and a minimum balance, which can be $0.00. Adding a credit account asks for an interest rate and a credit limit. Select the account later to update any of them. Accounts shows these values under the account, and credit accounts also show utilization, such as `32% used`: current debt divided by the limit. A card whose debt is above its limit is marked **Over limit** until the debt drops or the limit is raised. The card with the lowest rate is marked **Lowest rate**, and the savings account with the highest rate is marked **Highest rate**. Ties mark every account that shares the rate. Overview shows the same marks and the utilization. Blood Money does not accrue interest, and it does not block spending past a limit or below a minimum.
+
+Entries on a credit card, including transfers to or from one, save an interest rate. It starts as the card's rate, can be changed on that entry, and stays as saved when the card's rate changes later. A transfer between two cards uses the card the money comes from. Accounts from an older ledger file show **Set rate**, **Set limit**, or **Set minimum** until those values are saved. The first rate saved on an older card also fills in that card's existing entries.
 
 Each live entry is pending or posted. New entries start posted. Pending entries still change balances and monthly totals. Existing ledger files load as posted. Edit opens the same entry sheet so amount, payee, category, date, accounts, note, and status can be corrected.
 
