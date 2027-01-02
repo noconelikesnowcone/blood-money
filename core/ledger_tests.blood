@@ -23,6 +23,76 @@ test "voiding an entry restores the previous balance" {
     assert account_balance(ledger, cash) == 2000
 }
 
+test "balance series carries quiet days forward and ends at the balance" {
+    let ledger = empty_ledger()
+    let checking = add_account(mut ledger, "Checking", .Checking, 10000)?
+    let savings = add_account(mut ledger, "Savings", .Savings, 0)?
+    let _ = add_entry(mut ledger, .Spend, checking, 0, 1000, "Food", "Market", "", "2026-12-28")?
+    let _ = add_entry(mut ledger, .Income, checking, 0, 5000, "Pay", "Studio", "", "2026-11-30")?
+    let _ = add_entry(mut ledger, .Income, checking, 0, 700, "Pay", "Studio", "", "2026-11-29")?
+    let move_id = add_entry(mut ledger, .Transfer, checking, savings, 2000, "", "Transfer", "", "2026-12-29")?
+    let series = account_balance_series(ledger, checking, "2026-12-29")
+    assert series.len() == 30
+    assert series[0] == 15700
+    assert series[27] == 15700
+    assert series[28] == 14700
+    assert series[29] == 12700
+    assert series[29] == account_balance(ledger, checking)
+    assert account_balance_series(ledger, savings, "2026-12-29")[28] == 0
+    assert account_balance_series(ledger, savings, "2026-12-29")[29] == 2000
+    assert set_entry_status(mut ledger, move_id, .Pending)
+    assert account_balance_series(ledger, checking, "2026-12-29")[29] == 12700
+    assert void_entry(mut ledger, move_id)
+    assert account_balance_series(ledger, checking, "2026-12-29")[29] == 14700
+    assert account_balance_series(ledger, savings, "2026-12-29")[29] == 0
+}
+
+test "balance series plots credit debt" {
+    let ledger = empty_ledger()
+    let checking = add_account(mut ledger, "Checking", .Checking, 80000)?
+    let card = add_account(mut ledger, "Visa", .Credit, 50000)?
+    let _ = add_entry(mut ledger, .Spend, card, 0, 2500, "Dining", "Cafe", "", "2026-12-10")?
+    let _ = add_entry(mut ledger, .Transfer, checking, card, 20000, "", "Transfer", "", "2026-12-20")?
+    let series = account_balance_series(ledger, card, "2026-12-29")
+    assert series[0] == 50000
+    assert series[10] == 52500
+    assert series[20] == 32500
+    assert series[29] == account_balance(ledger, card)
+}
+
+test "a market value update moves the whole series to the new value" {
+    let ledger = empty_ledger()
+    let checking = add_account(mut ledger, "Checking", .Checking, 50000)?
+    let brokerage = add_account(mut ledger, "Brokerage", .Investment, 250000)?
+    let _ = add_entry(mut ledger, .Transfer, checking, brokerage, 10000, "", "Transfer", "", "2026-12-20")?
+    assert set_market_value(mut ledger, brokerage, 300000)
+    let series = account_balance_series(ledger, brokerage, "2026-12-29")
+    assert series[0] == 290000
+    assert series[29] == 300000
+    assert series[29] == account_balance(ledger, brokerage)
+}
+
+test "entries dated after today count on the last day of the series" {
+    let ledger = seed_sample("2026-12-05")
+    for a in ledger.accounts {
+        let series = account_balance_series(ledger, a.id, "2026-12-05")
+        assert series[29] == account_balance(ledger, a.id)
+    }
+    assert account_balance_series(ledger, 1, "2026-12-05")[28] == 428055 + 520000
+}
+
+test "account entries include transfers on either side and voided entries" {
+    let ledger = seed_sample("2026-12-29")
+    assert void_entry(mut ledger, 2)
+    let checking = account_entries(ledger, 1)
+    assert checking.len() == 4
+    assert checking[1].voided
+    let savings = account_entries(ledger, 2)
+    assert savings.len() == 1
+    assert savings[0].kind is .Transfer
+    assert account_entries(ledger, 3).len() == 1
+}
+
 test "sample ledger has accounts and this month's activity" {
     let ledger = seed_sample("2026-12-29")
     assert ledger.accounts.len() == 3

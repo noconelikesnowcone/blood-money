@@ -191,6 +191,73 @@ test "sidebar toggle still flips the studio rail" {
     assert s.sidebar_open
 }
 
+test "a second click on an account opens its ledger" {
+    let s = boot_sample("2026-12-29")
+    apply(mut s, .Tab { ix: 2 })
+    apply(mut s, .PickAccount { id: 1 })
+    assert s.tab == 2
+    assert s.selected_row == 0
+    apply(mut s, .PickAccount { id: 2 })
+    assert s.tab == 2
+    assert s.selected_row == 1
+    apply(mut s, .PickAccount { id: 2 })
+    assert s.tab == 1
+    assert s.ledger_account == 2
+    assert s.selected_row == 0
+    apply(mut s, .AllEntries)
+    assert s.tab == 1
+    assert s.ledger_account == 0
+}
+
+test "two clicks with another action between them keep the account selected" {
+    let s = boot_sample("2026-12-29")
+    apply(mut s, .Tab { ix: 2 })
+    apply(mut s, .PickAccount { id: 2 })
+    apply(mut s, .DismissNotice)
+    apply(mut s, .PickAccount { id: 2 })
+    assert s.tab == 2
+    assert s.selected_row == 1
+}
+
+test "tabs and a clean start clear the account ledger" {
+    let s = boot_sample("2026-12-29")
+    apply(mut s, .Tab { ix: 2 })
+    apply(mut s, .PickAccount { id: 1 })
+    apply(mut s, .PickAccount { id: 1 })
+    assert s.ledger_account == 1
+    apply(mut s, .Tab { ix: 1 })
+    assert s.tab == 1
+    assert s.ledger_account == 0
+    apply(mut s, .Tab { ix: 2 })
+    apply(mut s, .PickAccount { id: 1 })
+    apply(mut s, .PickAccount { id: 1 })
+    apply(mut s, .OpenAccountDialog)
+    assert s.ledger_account == 0
+    apply(mut s, .CloseAccountDialog)
+    apply(mut s, .PickAccount { id: 1 })
+    apply(mut s, .PickAccount { id: 1 })
+    apply(mut s, .StartClean)
+    assert s.ledger_account == 0
+}
+
+test "voiding and adding from an account ledger keep that account open" {
+    let s = boot_sample("2026-12-29")
+    apply(mut s, .Tab { ix: 2 })
+    apply(mut s, .PickAccount { id: 3 })
+    apply(mut s, .PickAccount { id: 3 })
+    apply(mut s, .Void { id: 4 })
+    assert s.ledger_account == 3
+    assert account_entries(s.ledger, 3).len() == 1
+    apply(mut s, .OpenEntryDialog)
+    assert s.account_ix == 2
+    assert s.to_ix != 2
+    apply(mut s, .Amount { value: "12.50" })
+    apply(mut s, .Payee { value: "Corner Market" })
+    apply(mut s, .SaveEntry)
+    assert s.ledger_account == 3
+    assert account_entries(s.ledger, 3).len() == 2
+}
+
 test "editing an entry opens the sheet with the selected values" {
     let s = boot_sample("2026-12-29")
     apply(mut s, .Tab { ix: 1 })

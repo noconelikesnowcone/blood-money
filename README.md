@@ -8,6 +8,7 @@ The native app stores the ledger in SQLite. A browser preview of the same Blood 
 
 - See net worth, this month's income and spending, and spending by category
 - Browse the ledger, add an entry, mark it pending or posted, edit it for a correction, and void an entry
+- See each account's last 30 days as a sparkline, and click an account twice to open its own ledger
 - Add checking, savings, petty cash, credit, gift card, digital cash, or investment accounts
 - Update an investment account's market value
 - Record a spend, income, or transfer with a money pad, payee, category, nearby date, and note
@@ -19,6 +20,8 @@ The screens use Serum UI on the Crimson Nocturne palette. Wide windows use the S
 Investment accounts keep a market value and count that value toward net worth. Credit accounts keep a debt balance: spending raises the debt, and a transfer to the card is a payment that reduces it. Existing Cash accounts are shown as petty cash. Digital cash covers balances such as Apple Cash.
 
 Each live entry is pending or posted. New entries start posted. Pending entries still change balances and monthly totals. Existing ledger files load as posted. Edit opens the same entry sheet so amount, payee, category, date, accounts, note, and status can be corrected.
+
+Each row on Accounts has a sparkline of that account's end-of-day balance over the last 30 days, ending at the current balance. Credit accounts plot debt. The ledger keeps no history of market values, so updating an investment moves its whole line to the new value. The first click on an account selects it, and a second click opens the ledger with only that account's entries, including transfers in or out and voided entries. All entries, or any tab, returns to the full ledger.
 
 Amounts are stored as integer cents. The first launch asks whether to start with a clean ledger or load the labeled sample. A sample ledger can be cleared later with Start clean.
 

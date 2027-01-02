@@ -55,6 +55,8 @@ pub enum Msg {
     ToggleFrom
     ToggleTo
     ToggleSidebar
+    PickAccount { id: i64 }
+    AllEntries
     PickRow { ix: u64 }
     FocusMoney
 }
@@ -91,6 +93,8 @@ pub struct Model {
     pub market_dialog: bool = false
     pub sidebar_open: bool = true
     pub selected_row: u64 = 0
+    pub picked_account: i64 = 0
+    pub ledger_account: i64 = 0
     pub cal: str = "2026-12-01"
     pub edit_id: i64 = 0
     pub status_ix: u64 = 0
@@ -352,7 +356,7 @@ priv fn draw_live_studio(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
         v.col("studio-main", ui.Box { w: .Fill, h: .Fill, gap: 12.0, pad: ui.Insets.xy(18.0, 8.0) }) { mut v =>
             draw_live_studio_header(s, mut v, p)
             draw_notices(s, mut v, p)
-            v.scroll("studio-body-${s.tab}", ui.Box { h: .Fill, gap: 18.0 }) { mut v =>
+            v.scroll("studio-body-${s.tab}-${s.ledger_account}", ui.Box { h: .Fill, gap: 18.0 }) { mut v =>
                 match s.tab {
                     1 => draw_ledger(s, mut v, p)
                     2 => draw_accounts(s, mut v, p)
@@ -452,7 +456,7 @@ priv fn draw_live_desk(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
         draw_desk_tabs(s, mut v, p)
     }
     draw_notices(s, mut v, p)
-    v.scroll("desk-body-${s.tab}", ui.Box { h: .Fill, gap: 18.0 }) { mut v =>
+    v.scroll("desk-body-${s.tab}-${s.ledger_account}", ui.Box { h: .Fill, gap: 18.0 }) { mut v =>
         match s.tab {
             1 => draw_ledger(s, mut v, p)
             2 => draw_accounts(s, mut v, p)
@@ -581,14 +585,26 @@ priv fn draw_ledger(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
         draw_empty_line(mut v, "need-acct", "Add an account first. ", p, .OpenAccountDialog, "Add account ")
         return
     }
-    if s.ledger.entries.is_empty() {
-        draw_empty_line(mut v, "empty-ledger", "No entries yet. ", p, .OpenEntryDialog, "Add entry ")
+    let filtered = s.ledger_account != 0
+    if filtered {
+        v.row("ledger-head", ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
+            let name_st = v.style(ui.Style { font: ui.Font.sized(15.0, ui.FACE_SEMIBOLD), color: .Some(p.text) })
+            v.row("account", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                v.text("name", pad(account_name(s.ledger, s.ledger_account)), name_st)
+            }
+            draw_quiet_action(mut v, "all-entries", "All entries ", p, .AllEntries)
+        }
+    }
+    let entries = if filtered { account_entries(s.ledger, s.ledger_account) } else { s.ledger.entries.clone() }
+    if entries.is_empty() {
+        let copy = if filtered { "No entries for this account yet. " } else { "No entries yet. " }
+        draw_empty_line(mut v, "empty-ledger", copy, p, .OpenEntryDialog, "Add entry ")
         return
     }
     v.col("ledger-list", ui.Box { w: .Fill, h: .Hug, gap: 0.0 }) { mut v =>
-        let n = s.ledger.entries.len()
+        let n = entries.len()
         for i in 0..n {
-            let e = s.ledger.entries[n - 1 - i].clone()
+            let e = entries[n - 1 - i].clone()
             draw_ledger_row(s, mut v, e, i, p)
         }
     }
@@ -687,16 +703,28 @@ priv fn draw_accounts(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
                         let kind_st = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(p.muted) })
                         v.text("kind", pad(kind_label(a.kind)), kind_st)
                     }
+                    draw_balance_sparkline(s, mut v, a.id, p)
                     let amt = v.style(ui.Style { font: ui.Font.sized(16.0, ui.FACE_TABULAR_MONO), color: .Some(p.text) })
                     v.text("amt", pad(format_cents(account_balance(s.ledger, a.id))), amt)
                 }
-                v.on_click(.PickRow { ix: i })
+                v.on_click(.PickAccount { id: a.id })
                 if selected && is_investment(a.kind) {
                     draw_quiet_action(mut v, "pick-mkt", "Update value ", p, .PickInvestment { id: a.id })
                 }
             }
         }
     }
+}
+
+priv fn draw_balance_sparkline(s: Model, mut v: ui.View<Msg>, id: i64, p: serumui.Palette) {
+    let series = account_balance_series(s.ledger, id, s.today)
+    let low = series[0]
+    for cents in series { low = std.num.min(low, cents) }
+    // f32 loses cents on large balances, so plot each day's distance from the lowest one.
+    let values: Vec<f32> = []
+    for cents in series { values.push((cents - low).to_f32()) }
+    let quiet = serumui.Palette { accent: p.muted, ..p }
+    serumui.components.sparkline(mut v, "spark", values, if phone(v) { 60.0 } else { 90.0 }, 24.0, quiet)
 }
 
 priv fn draw_account_dialog(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
@@ -1180,9 +1208,12 @@ priv fn signed_amount(e: Entry) -> str {
 
 pub fn apply(mut s: Model, move msg: Msg) {
     s.error = ""
+    let last_picked = s.picked_account
+    s.picked_account = 0
     match move msg {
         .Tab { ix } => {
             s.tab = ix
+            s.ledger_account = 0
             s.selected_row = 0
             s.void_armed = 0
         }
@@ -1308,6 +1339,15 @@ pub fn apply(mut s: Model, move msg: Msg) {
             s.date_picker_open = false
         }
         .ToggleSidebar => s.sidebar_open = !s.sidebar_open
+        .PickAccount { id } => {
+            if id == last_picked {
+                show_ledger(mut s, id)
+            } else {
+                s.selected_row = account_ix(s.ledger, id)
+                s.picked_account = id
+            }
+        }
+        .AllEntries => show_ledger(mut s, 0)
         .PickRow { ix } => {
             s.selected_row = ix
             s.void_armed = 0
@@ -1327,6 +1367,13 @@ pub fn apply(mut s: Model, move msg: Msg) {
             save_entry(mut s)
         }
     }
+}
+
+priv fn show_ledger(mut s: Model, account: i64) {
+    s.tab = 1
+    s.ledger_account = account
+    s.selected_row = 0
+    s.void_armed = 0
 }
 
 priv fn shift_strip(mut s: Model, delta: i64) {
@@ -1426,6 +1473,7 @@ priv fn start_clean(mut s: Model) {
     s.sample = false
     s.dirty = true
     s.tab = 0
+    s.ledger_account = 0
     s.account_ix = 0
     s.to_ix = 1
     s.amount = ""
@@ -1454,6 +1502,7 @@ priv fn load_sample(mut s: Model) {
     s.sample = true
     s.dirty = true
     s.tab = 0
+    s.ledger_account = 0
     s.account_ix = 0
     s.to_ix = 1
     s.market_id = 0
@@ -1512,6 +1561,7 @@ priv fn save_journal(mut s: Model) {
 
 priv fn open_account_dialog(mut s: Model) {
     s.tab = 2
+    s.ledger_account = 0
     s.account_dialog = true
     s.entry_dialog = false
     s.market_dialog = false
@@ -1540,8 +1590,8 @@ priv fn open_entry_dialog(mut s: Model) {
     s.amount_replace = false
     s.from_open = false
     s.to_open = false
-    s.account_ix = 0
-    s.to_ix = if s.ledger.accounts.len() > 1 { 1 } else { 0 }
+    s.account_ix = account_ix(s.ledger, s.ledger_account)
+    s.to_ix = other_account_ix(s, s.account_ix)
     s.error = ""
 }
 
