@@ -1,0 +1,45 @@
+namespace blood_money
+
+test "each country's source is asked for its rate, with only the country code sent" {
+    provide { http.Client.Stub(http.ClientStubConfig.empty()) } {
+        http.ClientStubCtrl.on_get("/graph/fredgraph.csv", 200, "observation_date,DPRIME\n2026-12-14,7.25\n")
+        http.ClientStubCtrl.on_get("/valet/observations/V80691311/json", 200, r#"{"observations":[{"d":"2026-12-30","V80691311":{"v":"4.95"}}]}"#)
+        http.ClientStubCtrl.on_get("/v2/country/BR/indicator/FR.INR.LEND", 200, r#"[{"page":1},[{"date":"2025","value":45.3333333333333}]]"#)
+        assert fetch_rate("US")? == blood_money.RateQuote { bps: 725, as_of: "2026-12-14" }
+        assert fetch_rate("CA")? == blood_money.RateQuote { bps: 495, as_of: "2026-12-30" }
+        assert fetch_rate("BR")? == blood_money.RateQuote { bps: 4533, as_of: "2025" }
+        let sent = http.ClientStubCtrl.requests()
+        assert [r.url.clone() for r in sent] == [blood_money.rate_url("US"), blood_money.rate_url("CA"), blood_money.rate_url("BR")]
+        for r in sent {
+            assert r.body.is_empty()
+            assert r.headers.len() == 1
+            assert r.headers.get("User-Agent") == .Some("blood-money/0.1 (bot)")
+        }
+    }
+}
+
+test "an unreachable source, a refusal, and a bad reply are told apart from no rate" {
+    provide { http.Client.Stub(http.ClientStubConfig.empty()) } {
+        assert (try fetch_rate("US")) == .Err(.Unreachable)
+        http.ClientStubCtrl.on_get("/valet/observations/V80691311/json", 503, "busy")
+        assert (try fetch_rate("CA")) == .Err(.Unreachable)
+        http.ClientStubCtrl.on_get("/v2/country/BR/indicator/FR.INR.LEND", 200, "<html>")
+        assert (try fetch_rate("BR")) == .Err(.BadReply)
+        http.ClientStubCtrl.on_get("/v2/country/DE/indicator/FR.INR.LEND", 200, r#"[{"page":0,"total":0},null]"#)
+        assert (try fetch_rate("DE")) == .Err(.NoValue)
+    }
+}
+
+test "the device zone comes from TZ, then the system files, and is empty when nothing names one" {
+    provide { std.sys.Env.Fixed(std.sys.EnvMap.from([("TZ", ":America/Denver")])?), std.sys.MemFs } {
+        assert device_zone_name() == "America/Denver"
+    }
+    provide { std.sys.Env.Empty, std.sys.MemFs } {
+        assert device_zone_name() == ""
+        std.sys.Fs.make_dir_all("/etc")?
+        std.sys.write_text("/etc/timezone", "Europe/Kiev\n")?
+        assert device_zone_name() == "Europe/Kyiv"
+    }
+    assert zone_from_path("/var/db/timezone/zoneinfo/Europe/Paris") == "Europe/Paris"
+    assert zone_from_path("/etc/somewhere") == ""
+}

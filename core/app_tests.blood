@@ -693,3 +693,65 @@ test "a gift card transfer that is refused leaves the card entry and its rate al
     assert s.ledger.entries[0].kind is .Spend
     assert s.ledger.entries[0].interest_bps == 2499
 }
+
+priv fn us_prime(mut s: Model, bps: i64) {
+    apply(mut s, .PickCountry { code: "US" })
+    finish_rate_lookup(mut s, "US", .Ok(RateQuote { bps, as_of: "2026-12-14" }), 1_798_500_000)
+}
+
+test "relative display shows savings, card, and entry rates against prime" {
+    let s = card_model(160000, 500000)
+    let savings = add_account(mut s.ledger, "Rainy day", .Savings, 100000)?
+    assert set_interest_rate(mut s.ledger, savings, 425)
+    assert set_min_balance(mut s.ledger, savings, 50000)
+    let id = add_entry(mut s.ledger, .Spend, 2, 0, 1000, "Food", "Cafe", "", "2026-12-10")?
+    us_prime(mut s, 725)
+    assert account_terms(s, s.ledger.accounts[1]).starts_with("24.99% ")
+    apply(mut s, .PickRateDisplay { display: .Relative })
+    assert account_terms(s, s.ledger.accounts[1]) == "prime + 17.74% · Limit $5,000.00 · 32% used"
+    assert account_terms(s, s.ledger.accounts[3]) == "prime − 3.00% · Min $500.00"
+    assert ledger_meta(s, s.ledger.entries[0]) == "2026-12-10 · Food · prime + 17.74% "
+    assert is_lowest_rate(s.ledger, s.ledger.accounts[2])
+    assert is_highest_rate(s.ledger, s.ledger.accounts[3])
+    // Edit fields keep the absolute percent.
+    apply(mut s, .EditEntry { id })
+    assert s.entry_rate == "24.99"
+    apply(mut s, .EntryRate { value: "7.25" })
+    apply(mut s, .SaveEntry)
+    assert s.ledger.entries[0].interest_bps == 725
+    assert ledger_meta(s, s.ledger.entries[0]) == "2026-12-10 · Food · prime "
+    apply(mut s, .EditTerms { id: 2, field: .Rate })
+    assert s.rate == "24.99"
+}
+
+test "relative display stays absolute until the country has a rate" {
+    let s = card_model(0, 500000)
+    let _ = add_entry(mut s.ledger, .Spend, 2, 0, 1000, "Food", "Cafe", "", "2026-12-10")?
+    apply(mut s, .PickRateDisplay { display: .Relative })
+    assert account_terms(s, s.ledger.accounts[2]) == "19.99% · Limit $3,000.00 · 0% used"
+    assert ledger_meta(s, s.ledger.entries[0]) == "2026-12-10 · Food · 24.99% "
+    us_prime(mut s, 675)
+    assert account_terms(s, s.ledger.accounts[2]).starts_with("prime + 13.24% ")
+    // A saved rate for the old country is not a benchmark for the new one.
+    apply(mut s, .PickCountry { code: "CA" })
+    assert account_terms(s, s.ledger.accounts[2]).starts_with("19.99% ")
+}
+
+test "a card entry dated after local today can change its rate without moving" {
+    let s = card_model(0, 500000)
+    let id = add_entry(mut s.ledger, .Spend, 2, 0, 1000, "Food", "Cafe", "", "2026-12-30")?
+    apply(mut s, .EditEntry { id })
+    apply(mut s, .EntryRate { value: "9.90" })
+    apply(mut s, .SaveEntry)
+    assert !s.entry_dialog
+    assert s.ledger.entries[0].occurred_on == "2026-12-30"
+    assert s.ledger.entries[0].interest_bps == 990
+    let series = account_balance_series(s.ledger, 2, s.today)
+    assert series[series.len() - 1] == account_balance(s.ledger, 2)
+    apply(mut s, .OpenEntryDialog)
+    apply(mut s, .Amount { value: "5.00" })
+    apply(mut s, .Payee { value: "Cafe" })
+    s.date = "2026-12-30"
+    apply(mut s, .SaveEntry)
+    assert s.error == "Pick today or an earlier date."
+}

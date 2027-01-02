@@ -1,0 +1,217 @@
+namespace blood_money
+
+// 2027-01-02 03:55 UTC, which is still January 1 in New York.
+priv const LATE: i64 = 1_798_862_100
+
+priv fn native_model() -> Model {
+    let s = boot_sample("2027-01-02")
+    adopt_settings(mut s, Settings {}, "")
+    s.live_rates = true
+    set_now(mut s, LATE)
+    s
+}
+
+priv fn prime(bps: i64, as_of: str) -> Result<RateQuote, LookupError> {
+    .Ok(RateQuote { bps, as_of: as_of.clone() })
+}
+
+test "Settings opens with no country chosen and stores the one picked" {
+    let s = native_model()
+    apply(mut s, .Tab { ix: 4 })
+    assert s.tab == 4
+    assert s.prefs.country.is_empty()
+    assert benchmark_bps(s.prefs) is .None
+    apply(mut s, .ToggleCountryPicker)
+    assert s.settings_picker is .Country
+    apply(mut s, .PickCountry { code: "US" })
+    assert s.prefs.country == "US"
+    assert s.prefs_dirty
+    assert !s.dirty
+    assert s.settings_picker is .Closed
+    assert s.rate_lookup is .Wanted
+}
+
+test "the country list finds names, codes, and other names" {
+    assert countries().len() == 250
+    assert matching_countries("canada").len() == 1
+    assert matching_countries("ivory")[0].code == "CI"
+    assert matching_countries("zzz").is_empty()
+    assert matching_zones("new york")[0] == "America/New_York"
+    let s = native_model()
+    apply(mut s, .PickCountry { code: "ZZ" })
+    assert s.prefs.country.is_empty()
+}
+
+test "a looked-up rate becomes the benchmark for relative display" {
+    let s = native_model()
+    apply(mut s, .PickCountry { code: "US" })
+    finish_rate_lookup(mut s, "US", prime(725, "2026-12-14"), LATE)
+    assert s.rate_lookup is .Idle
+    assert shown_rate(s, 2499) == "24.99%"
+    apply(mut s, .PickRateDisplay { display: .Relative })
+    assert shown_rate(s, 2499) == "prime + 17.74%"
+    assert shown_rate(s, 425) == "prime − 3.00%"
+    assert shown_rate(s, 725) == "prime"
+    assert rate_display_note(s).is_empty()
+}
+
+test "relative display without a country rate says so and stays absolute" {
+    let s = native_model()
+    apply(mut s, .PickRateDisplay { display: .Relative })
+    assert shown_rate(s, 2499) == "24.99%"
+    assert rate_display_note(s).contains("needs a country rate")
+}
+
+test "a failed lookup keeps the saved rate" {
+    let s = native_model()
+    apply(mut s, .PickCountry { code: "US" })
+    finish_rate_lookup(mut s, "US", prime(725, "2026-12-14"), LATE)
+    apply(mut s, .CheckRate)
+    assert s.rate_lookup is .Wanted
+    finish_rate_lookup(mut s, "US", .Err(.Unreachable), LATE + 60)
+    assert benchmark_bps(s.prefs) == .Some(725)
+    assert lookup_error_text(s) == "Could not reach the Federal Reserve (FRED). Showing the last saved rate. "
+}
+
+test "one country's rate is never used for another" {
+    let s = native_model()
+    apply(mut s, .PickCountry { code: "US" })
+    finish_rate_lookup(mut s, "US", prime(725, "2026-12-14"), LATE)
+    apply(mut s, .PickCountry { code: "CA" })
+    finish_rate_lookup(mut s, "CA", .Err(.Unreachable), LATE)
+    assert benchmark_bps(s.prefs) is .None
+    assert lookup_error_text(s) == "Could not reach the Bank of Canada. No rate is saved for this country yet. "
+    apply(mut s, .PickCountry { code: "US" })
+    assert benchmark_bps(s.prefs) == .Some(725)
+}
+
+test "a late answer for a country the user left is dropped" {
+    let s = native_model()
+    apply(mut s, .PickCountry { code: "US" })
+    apply(mut s, .PickCountry { code: "CA" })
+    finish_rate_lookup(mut s, "US", prime(725, "2026-12-14"), LATE)
+    assert s.prefs.rate is .None
+    assert s.rate_lookup is .Wanted
+}
+
+test "a country without a published rate is saved as unavailable" {
+    let s = native_model()
+    apply(mut s, .PickCountry { code: "DE" })
+    finish_rate_lookup(mut s, "DE", .Err(.NoValue), LATE)
+    let .Some(rate) = current_rate(s.prefs) else {
+        assert false
+        return
+    }
+    assert rate.bps is .None
+    assert rate.checked_at == LATE
+    assert s.rate_lookup is .Idle
+}
+
+test "a lending rate that stopped years ago is called old" {
+    let rate = CountryRate { country: "GB", bps: .Some(50), source: .WorldBank, as_of: "2014", checked_at: LATE }
+    assert old_rate_text(rate, "2027-01-01").contains("nothing newer for this country")
+    rate.as_of = "2025"
+    assert old_rate_text(rate, "2027-01-01").is_empty()
+}
+
+test "the preview picks a country without asking for a lookup" {
+    let s = boot_sample("2026-12-29")
+    apply(mut s, .PickCountry { code: "US" })
+    assert s.prefs.country == "US"
+    assert s.rate_lookup is .Idle
+    apply(mut s, .PickZone { name: "Pacific/Kiritimati" })
+    assert s.today == "2026-12-29"
+}
+
+test "today follows the chosen zone and new entries default to it" {
+    let s = native_model()
+    assert s.today == "2027-01-02"
+    apply(mut s, .PickZone { name: "America/New_York" })
+    assert s.today == "2027-01-01"
+    assert s.prefs.time_zone == "America/New_York"
+    assert s.prefs_dirty
+    apply(mut s, .OpenEntryDialog)
+    assert s.date == "2027-01-01"
+    assert s.cal == "2027-01-01"
+    assert shown_timestamp(s, LATE) == "January 1, 2027, 10:55 PM EST"
+}
+
+test "today moves on at local midnight while the app stays open" {
+    let s = native_model()
+    apply(mut s, .PickZone { name: "America/New_York" })
+    set_now(mut s, LATE + 3600)
+    assert s.today == "2027-01-01"
+    set_now(mut s, LATE + 3900)
+    assert s.today == "2027-01-02"
+    assert s.date == "2027-01-02"
+}
+
+test "midnight does not change the date in an open entry sheet" {
+    let s = native_model()
+    apply(mut s, .PickZone { name: "America/New_York" })
+    apply(mut s, .OpenEntryDialog)
+    set_now(mut s, LATE + 3900)
+    assert s.today == "2027-01-02"
+    assert s.date == "2027-01-01"
+}
+
+test "the device zone is used until the user picks one, and after they clear it" {
+    let s = boot_sample("2027-01-02")
+    adopt_settings(mut s, Settings {}, "America/New_York")
+    set_now(mut s, LATE)
+    assert s.today == "2027-01-01"
+    assert zone_value_text(s) == "America/New York (this device) "
+    apply(mut s, .PickZone { name: "Asia/Tokyo" })
+    assert s.today == "2027-01-02"
+    apply(mut s, .PickZone { name: "" })
+    assert s.today == "2027-01-01"
+    assert s.prefs.time_zone.is_empty()
+}
+
+test "the zone does not depend on the country" {
+    let s = native_model()
+    apply(mut s, .PickZone { name: "Asia/Tokyo" })
+    apply(mut s, .PickCountry { code: "US" })
+    assert s.zone.name == "Asia/Tokyo"
+}
+
+test "entry dates and the rate's date stay put after a zone change" {
+    let s = native_model()
+    apply(mut s, .PickCountry { code: "US" })
+    finish_rate_lookup(mut s, "US", prime(725, "2026-12-14"), LATE)
+    apply(mut s, .OpenEntryDialog)
+    apply(mut s, .Amount { value: "12.50" })
+    apply(mut s, .Payee { value: "Corner Market" })
+    apply(mut s, .SaveEntry)
+    let id = s.ledger.entries[s.ledger.entries.len() - 1].id
+    let before = [e.occurred_on.clone() for e in s.ledger.entries]
+    apply(mut s, .PickZone { name: "America/New_York" })
+    assert s.today == "2027-01-01"
+    assert [e.occurred_on.clone() for e in s.ledger.entries] == before
+    let .Some(rate) = current_rate(s.prefs) else {
+        assert false
+        return
+    }
+    assert rate.as_of == "2026-12-14"
+    // The entry is now dated after local today. Editing something else must not move it.
+    apply(mut s, .EditEntry { id })
+    assert s.date == "2027-01-02"
+    apply(mut s, .Note { value: "Milk" })
+    apply(mut s, .SaveEntry)
+    assert !s.entry_dialog
+    let .Some(entry) = entry_by_id(s.ledger, id) else {
+        assert false
+        return
+    }
+    assert entry.occurred_on == "2027-01-02"
+    assert entry.note == "Milk"
+}
+
+test "starting clean keeps the settings" {
+    let s = native_model()
+    apply(mut s, .PickCountry { code: "CA" })
+    apply(mut s, .PickZone { name: "America/Toronto" })
+    apply(mut s, .StartClean)
+    assert s.prefs.country == "CA"
+    assert s.zone.name == "America/Toronto"
+}

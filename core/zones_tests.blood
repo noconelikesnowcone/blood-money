@@ -1,0 +1,79 @@
+namespace blood_money
+
+priv fn zone_for_test(name: str) -> Zone {
+    zone_named(name) ?? utc_zone()
+}
+
+priv fn utc_secs(text: str) -> i64 fails { std.Malformed } {
+    std.time.parse_rfc3339(text)?.ns / 1_000_000_000
+}
+
+test "a timestamp follows New York across the spring and autumn clock changes" {
+    let ny = zone_for_test("America/New_York")
+    assert timestamp_label(ny, utc_secs("2026-03-08T06:59:59Z")?, "en-US") == "March 8, 2026, 1:59 AM EST"
+    assert timestamp_label(ny, utc_secs("2026-03-08T07:00:00Z")?, "en-US") == "March 8, 2026, 3:00 AM EDT"
+    assert timestamp_label(ny, utc_secs("2026-11-01T05:59:00Z")?, "en-US") == "November 1, 2026, 1:59 AM EDT"
+    assert timestamp_label(ny, utc_secs("2026-11-01T06:00:00Z")?, "en-US") == "November 1, 2026, 1:00 AM EST"
+}
+
+test "daylight saving is applied for the date shown, not for now" {
+    let la = zone_for_test("America/Los_Angeles")
+    assert zone_offset_label(la, utc_secs("2026-07-04T12:00:00Z")?) == "UTC−07:00"
+    assert zone_offset_label(la, utc_secs("2026-12-29T12:00:00Z")?) == "UTC−08:00"
+}
+
+test "southern daylight saving spans the new year" {
+    let sydney = zone_for_test("Australia/Sydney")
+    assert zone_abbr(sydney, utc_secs("2026-12-31T14:00:00Z")?) == "AEDT"
+    assert zone_abbr(sydney, utc_secs("2027-01-02T00:00:00Z")?) == "AEDT"
+    assert zone_abbr(sydney, utc_secs("2026-07-01T00:00:00Z")?) == "AEST"
+}
+
+test "today differs from the UTC date on both sides of a day boundary" {
+    let late = utc_secs("2027-01-02T03:55:00Z")?
+    assert local_today(utc_zone(), late) == "2027-01-02"
+    assert local_today(zone_for_test("America/New_York"), late) == "2027-01-01"
+    assert local_today(zone_for_test("Asia/Tokyo"), utc_secs("2026-12-31T15:00:00Z")?) == "2027-01-01"
+    assert local_today(zone_for_test("Asia/Tokyo"), utc_secs("2026-12-31T14:59:59Z")?) == "2026-12-31"
+}
+
+test "offsets that are not whole hours keep their minutes" {
+    let t = utc_secs("2026-12-29T18:30:00Z")?
+    assert timestamp_label(zone_for_test("Asia/Kolkata"), t, "en-GB") == "30 December 2026, 00:00 IST"
+    assert zone_offset_label(zone_for_test("Asia/Kathmandu"), t) == "UTC+05:45"
+    assert zone_offset_label(zone_for_test("America/St_Johns"), t) == "UTC−03:30"
+}
+
+test "one-off changes in tzdata override the yearly rule" {
+    let havana = zone_for_test("America/Havana")
+    assert zone_abbr(havana, 1_772_946_000) == "CDT"
+    assert zone_abbr(havana, 1_772_945_999) == "CST"
+    let vancouver = zone_for_test("America/Vancouver")
+    assert zone_abbr(vancouver, utc_secs("2026-02-01T00:00:00Z")?) == "PST"
+    assert zone_abbr(vancouver, utc_secs("2027-01-02T00:00:00Z")?) == "MST"
+}
+
+test "instants before 1970 floor to the earlier day" {
+    assert local_today(utc_zone(), -1) == "1969-12-31"
+    assert local_today(utc_zone(), 0) == "1970-01-01"
+}
+
+test "older zone names and unknown names resolve safely" {
+    assert zone_for_test("US/Pacific").name == "America/Los_Angeles"
+    assert zone_for_test("Asia/Calcutta").name == "Asia/Kolkata"
+    assert zone_for_test("UTC").name == "Etc/UTC"
+    assert zone_named("America/New") is .None
+    assert zone_named("") is .None
+    assert resolve_zone("", "Europe/Paris").name == "Europe/Paris"
+    assert resolve_zone("Asia/Tokyo", "Europe/Paris").name == "Asia/Tokyo"
+    assert resolve_zone("", "nowhere").name == "Etc/UTC"
+}
+
+test "every listed zone loads" {
+    let names = zone_names()
+    assert names.len() == 419
+    for name in names {
+        let found = zone_named(name)
+        assert found is .Some(_)
+    }
+}

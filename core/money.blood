@@ -80,7 +80,8 @@ pub fn parse_rate_bps(raw: str) -> i64 fails { AmountError } {
 
 /// Formats hundredths of a percent as `4.50%`.
 pub fn format_rate(bps: i64) -> str {
-    let out = rate_input(bps)
+    let out = if bps < 0 { "−" } else { "" }
+    out.push(rate_input(if bps < 0 { -bps } else { bps }))
     out.push("%")
     out
 }

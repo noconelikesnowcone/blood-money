@@ -202,3 +202,124 @@ test "adding the entry rate column snapshots the cards' current rates once" {
         assert loaded.entries[3].interest_bps == 0
     }
 }
+
+priv fn same_settings(a: blood_money.Settings, b: blood_money.Settings) -> bool {
+    a.country == b.country && a.rate == b.rate && a.display == b.display && a.time_zone == b.time_zone
+}
+
+test "settings round-trip without touching the start choice or the ledger" {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Fixed, sql.sqlite.Memory } {
+        assert same_settings(load_settings()?, blood_money.Settings {})
+        let prefs = blood_money.Settings {
+            country: "US"
+            rate: .Some(blood_money.CountryRate { country: "US", bps: .Some(725), source: .Fred, as_of: "2026-12-14", checked_at: 1_798_862_100 })
+            display: .Relative
+            time_zone: "America/New_York"
+        }
+        save_settings(prefs)?
+        assert load_started()? == 0
+        assert same_settings(load_settings()?, prefs)
+        save_started(1)?
+        save_ledger(blood_money.seed_sample("2026-12-29"))?
+        assert same_settings(load_settings()?, prefs)
+        prefs.country = "DE"
+        prefs.rate = .Some(blood_money.CountryRate { country: "DE", bps: .None, source: .WorldBank, as_of: "", checked_at: 1_798_862_200 })
+        prefs.display = .Absolute
+        prefs.time_zone = ""
+        save_settings(prefs)?
+        assert load_started()? == 1
+        assert same_settings(load_settings()?, prefs)
+    }
+}
+
+test "an older settings table gains the new columns and keeps the start choice" {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Fixed, sql.sqlite.Memory } {
+        sql.exec_script("""
+            CREATE TABLE settings (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                started INTEGER NOT NULL
+            );
+            INSERT INTO settings(id, started) VALUES(1, 2);
+        """)?
+        assert same_settings(load_settings()?, blood_money.Settings {})
+        assert load_started()? == 2
+        save_settings(blood_money.Settings { country: "CA" })?
+        assert load_settings()?.country == "CA"
+        assert load_started()? == 2
+    }
+}
+
+test "a saved zone decides today at launch and leaves stored entry dates alone" {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Fixed, sql.sqlite.Memory } {
+        // 2027-01-02 03:55 UTC
+        let now: i64 = 1_798_862_100
+        let ledger = blood_money.empty_ledger()
+        let checking = blood_money.add_account(mut ledger, "Checking", .Checking, 10000)?
+        let _ = blood_money.add_entry(mut ledger, .Spend, checking, 0, 2500, "Food", "Market", "", "2027-01-02")?
+        save_ledger(ledger)?
+        save_started(1)?
+        assert load_model("", now)?.today == "2027-01-02"
+        assert load_model("America/New_York", now)?.today == "2027-01-01"
+        save_settings(blood_money.Settings { time_zone: "Asia/Tokyo" })?
+        let tokyo = load_model("America/New_York", now)?
+        assert tokyo.today == "2027-01-02"
+        assert tokyo.ledger.entries[0].occurred_on == "2027-01-02"
+        save_settings(blood_money.Settings { time_zone: "America/New_York" })?
+        let eastern = load_model("", now)?
+        assert eastern.today == "2027-01-01"
+        assert eastern.ledger.entries[0].occurred_on == "2027-01-02"
+    }
+}
+
+test "a ledger file from before account terms and settings upgrades in one open" {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Fixed, sql.sqlite.Memory } {
+        sql.exec_script(OLDER_ENTRIES)?
+        sql.exec_script("""
+            CREATE TABLE accounts (
+                id INTEGER PRIMARY KEY,
+                name TEXT NOT NULL UNIQUE,
+                kind TEXT NOT NULL,
+                opening_cents INTEGER NOT NULL
+            );
+            CREATE TABLE meta (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                next_account_id INTEGER NOT NULL,
+                next_entry_id INTEGER NOT NULL
+            );
+            CREATE TABLE settings (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                started INTEGER NOT NULL
+            );
+            INSERT INTO accounts VALUES(1, 'Savings', 'Savings', 10000);
+            INSERT INTO accounts VALUES(2, 'Visa', 'Credit', 0);
+            INSERT INTO accounts VALUES(3, 'Amex', 'Credit', 0);
+            INSERT INTO meta VALUES(1, 4, 9);
+            INSERT INTO settings VALUES(1, 1);
+        """)?
+        let model = load_model("America/New_York", 1_798_862_100)?
+        assert !model.setup
+        assert !model.sample
+        assert model.today == "2027-01-01"
+        assert model.ledger.accounts.len() == 3
+        assert model.ledger.entries.len() == 4
+        assert model.ledger.next_entry_id == 9
+        assert blood_money.account_balance(model.ledger, 2) == 2500
+        assert blood_money.account_terms(model, model.ledger.accounts[1]).is_empty()
+        assert blood_money.set_interest_rate(mut model.ledger, 2, 2499)
+        assert blood_money.set_credit_limit(mut model.ledger, 2, 500000)
+        save_ledger(model.ledger)?
+        let prefs = blood_money.Settings {
+            country: "US"
+            rate: .Some(blood_money.CountryRate { country: "US", bps: .Some(725), source: .Fred, as_of: "2026-12-14", checked_at: 1_798_862_100 })
+            display: .Relative
+            time_zone: "Asia/Tokyo"
+        }
+        save_settings(prefs)?
+        let again = load_model("America/New_York", 1_798_862_100)?
+        assert again.today == "2027-01-02"
+        assert load_started()? == 1
+        assert blood_money.account_terms(again, again.ledger.accounts[1]) == "prime + 17.74% · Limit $5,000.00 · 0% used"
+        assert again.ledger.entries[0].interest_bps == 2499
+        assert again.ledger.entries[0].occurred_on == "2026-12-03"
+    }
+}

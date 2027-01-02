@@ -1,0 +1,216 @@
+/// Time zones: UTC instants to local dates and times. Pure, so the browser preview can use it.
+/// Stored timestamps are Unix seconds in UTC. These functions are for display and for "today".
+namespace blood_money
+
+priv const DAY_SECS: i64 = 86400
+
+/// A clock change: the `week`th `weekday` of `month`, `minute` minutes after midnight in the wall
+/// time before the change. Week 5 is the last one. Weekday 0 is Sunday.
+@derive(Copy)
+priv struct ZoneEdge {
+    priv month: i64
+    priv week: i64
+    priv weekday: i64
+    priv minute: i64
+}
+
+priv struct ZoneSpan {
+    priv from: i64
+    priv offset: i64
+    priv abbr: str
+}
+
+priv struct ZoneSummer {
+    priv offset: i64
+    priv abbr: str
+    priv starts: ZoneEdge
+    priv ends: ZoneEdge
+}
+
+/// One IANA zone. Get one from `zone_named` or `utc_zone`.
+pub struct Zone {
+    pub name: str
+    priv offset: i64
+    priv abbr: str
+    priv summer: Option<ZoneSummer>
+    priv spans: Vec<ZoneSpan>
+    priv spans_end: i64
+}
+
+pub fn utc_zone() -> Zone {
+    Zone { name: "Etc/UTC", offset: 0, abbr: "UTC", summer: .None, spans: [], spans_end: 0 }
+}
+
+/// Finds an IANA zone by name. Older names such as `US/Pacific` give their current zone.
+pub fn zone_named(name: str) -> Option<Zone> {
+    if zone_row(ZONE_TABLE, name) is .Some(row) { return .Some(zone_from_row(row)) }
+    let .Some(link) = zone_row(ZONE_ALIASES, name) else { return .None }
+    let parts = link.split(" ")
+    let .Some(row) = zone_row(ZONE_TABLE, parts[1]) else { return .None }
+    .Some(zone_from_row(row))
+}
+
+/// The zone names a user can choose from.
+pub fn zone_names() -> Vec<str> {
+    let out: Vec<str> = []
+    for row in ZONE_TABLE.lines() {
+        if row.is_empty() { continue }
+        let end = row.find(" ") ?? row.len()
+        out.push(row[0..end].clone())
+    }
+    out
+}
+
+/// The calendar date in `zone` at `unix_secs`, as `2026-12-29`. This is the app's "today".
+pub fn local_today(zone: Zone, unix_secs: i64) -> str {
+    let local = unix_secs + zone_offset_secs(zone, unix_secs)
+    std.time.format_date(std.time.civil_from_days(floor_days(local)))
+}
+
+/// Seconds east of UTC in `zone` at `unix_secs`, with daylight saving applied for that instant.
+pub fn zone_offset_secs(zone: Zone, unix_secs: i64) -> i64 {
+    zone_clock(zone, unix_secs).0 * 60
+}
+
+/// The zone's abbreviation at `unix_secs`, such as `EST` or `EDT`.
+pub fn zone_abbr(zone: Zone, unix_secs: i64) -> str {
+    zone_clock(zone, unix_secs).1
+}
+
+/// Shows a stored UTC timestamp in `zone`, such as `July 4, 2026, 3:05 PM EDT`.
+pub fn timestamp_label(zone: Zone, unix_secs: i64, locale: str) -> str {
+    let day = local_today(zone, unix_secs)
+    let local = unix_secs + zone_offset_secs(zone, unix_secs)
+    let minutes = (local - floor_days(local) * DAY_SECS) / 60
+    let out = localized_date(day, day, locale)
+    out.push(", ")
+    out.push(clock_label(minutes / 60, minutes % 60, mdy_locale(locale_area(locale))))
+    out.push(" ")
+    out.push(zone_abbr(zone, unix_secs))
+    out
+}
+
+/// The offset in `zone` at `unix_secs`, such as `UTC−05:00`.
+pub fn zone_offset_label(zone: Zone, unix_secs: i64) -> str {
+    let minutes = zone_offset_secs(zone, unix_secs) / 60
+    let n = if minutes < 0 { -minutes } else { minutes }
+    let out = if minutes < 0 { "UTC−" } else { "UTC+" }
+    push_two(mut out, n / 60)
+    out.push(":")
+    push_two(mut out, n % 60)
+    out
+}
+
+priv fn clock_label(hour: i64, minute: i64, twelve: bool) -> str {
+    let out = ""
+    if twelve {
+        let h = hour % 12
+        std.text.push_i64(mut out, if h == 0 { 12 } else { h })
+    } else {
+        push_two(mut out, hour)
+    }
+    out.push(":")
+    push_two(mut out, minute)
+    if twelve { out.push(if hour < 12 { " AM" } else { " PM" }) }
+    out
+}
+
+priv fn push_two(mut out: str, n: i64) {
+    if n < 10 { out.push("0") }
+    std.text.push_i64(mut out, n)
+}
+
+priv fn floor_days(secs: i64) -> i64 {
+    let days = secs / DAY_SECS
+    if secs % DAY_SECS < 0 { days - 1 } else { days }
+}
+
+/// Minutes east of UTC and the abbreviation in force at `t`.
+priv fn zone_clock(zone: Zone, t: i64) -> (i64, str) {
+    if !zone.spans.is_empty() && t >= zone.spans[0].from && t < zone.spans_end {
+        let at = 0
+        for i in 0..zone.spans.len() {
+            if zone.spans[i].from <= t { at = i }
+        }
+        return (zone.spans[at].offset, zone.spans[at].abbr.clone())
+    }
+    if zone.summer is .Some(summer) {
+        let year = std.time.civil_from_days(floor_days(t + zone.offset * 60)).year
+        let starts = edge_unix(year, summer.starts, zone.offset)
+        let ends = edge_unix(year, summer.ends, summer.offset)
+        let on = if starts < ends { t >= starts && t < ends } else { t >= starts || t < ends }
+        if on { return (summer.offset, summer.abbr.clone()) }
+    }
+    (zone.offset, zone.abbr.clone())
+}
+
+priv fn edge_unix(year: i32, edge: ZoneEdge, offset: i64) -> i64 {
+    let first = days_of(year, edge.month)
+    // Day 0, 1970-01-01, was a Thursday, and Sunday is weekday 0.
+    let shift = (edge.weekday - (first + 4) % 7 + 7) % 7
+    let day = first + shift + 7 * (edge.week - 1)
+    let next = if edge.month == 12 { first + 31 } else { days_of(year, edge.month + 1) }
+    while day >= next { day -= 7 }
+    day * DAY_SECS + (edge.minute - offset) * 60
+}
+
+priv fn days_of(year: i32, month: i64) -> i64 {
+    let months = (year.to_i64() - 1970) * 12 + month - 1
+    std.time.days_from_civil(std.time.add_months(std.time.civil_from_days(0), months))
+}
+
+priv fn zone_row(table: str, name: str) -> Option<str> {
+    if name.is_empty() { return .None }
+    for row in table.lines() {
+        if row.len() > name.len() && row.starts_with(name) && row.byte(name.len()) == ' ' {
+            return .Some(row.clone())
+        }
+    }
+    .None
+}
+
+priv fn zone_from_row(row: str) -> Zone {
+    let parts = row.split(" ")
+    let zone = Zone {
+        name: parts[0].clone()
+        offset: table_int(parts[1])
+        abbr: parts[2].clone()
+        summer: .None
+        spans: []
+        spans_end: 0
+    }
+    let rest: u64 = 3
+    if parts.len() > 6 && !parts[3].starts_with("@") {
+        zone.summer = .Some(ZoneSummer {
+            offset: table_int(parts[3])
+            abbr: parts[4].clone()
+            starts: zone_edge(parts[5])
+            ends: zone_edge(parts[6])
+        })
+        rest = 7
+    }
+    for i in rest..parts.len() {
+        let bits = parts[i].split(":")
+        let from = table_int(bits[0][1..bits[0].len()])
+        if bits.len() < 3 {
+            zone.spans_end = from
+        } else {
+            zone.spans.push(ZoneSpan { from, offset: table_int(bits[1]), abbr: bits[2].clone() })
+        }
+    }
+    zone
+}
+
+priv fn zone_edge(text: str) -> ZoneEdge {
+    let parts = text.split(".")
+    ZoneEdge {
+        month: table_int(parts[0])
+        week: table_int(parts[1])
+        weekday: table_int(parts[2])
+        minute: table_int(parts[3])
+    }
+}
+
+priv fn table_int(text: str) -> i64 {
+    std.num.parse_i64(text) ?? 0
+}
