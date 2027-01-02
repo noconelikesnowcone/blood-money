@@ -367,25 +367,62 @@ pub fn account_balance(ledger: Ledger, id: i64) -> i64 {
     }
     let credit = is_credit(account_kind(ledger, id))
     for e in ledger.entries {
-        if e.voided { continue }
-        match e.kind {
-            .Spend => if e.account_id == id {
-                n = if credit { n + e.amount_cents } else { n - e.amount_cents }
-            }
-            .Income => if e.account_id == id {
-                n = if credit { n - e.amount_cents } else { n + e.amount_cents }
-            }
-            .Transfer => {
-                if e.account_id == id {
-                    n = if credit { n + e.amount_cents } else { n - e.amount_cents }
-                }
-                if e.to_account_id == id {
-                    n = if credit { n - e.amount_cents } else { n + e.amount_cents }
-                }
-            }
-        }
+        n += balance_change(e, id, credit)
     }
     n
+}
+
+priv fn balance_change(e: Entry, id: i64, credit: bool) -> i64 {
+    if e.voided { return 0 }
+    let n = asset_change(e.kind, e.account_id, e.to_account_id, e.amount_cents, id)
+    if credit { -n } else { n }
+}
+
+pub const SERIES_DAYS: u64 = 30
+
+/// End-of-day balances for the last `SERIES_DAYS` days, oldest first. The last point equals `account_balance`.
+pub fn account_balance_series(ledger: Ledger, id: i64, today: str) -> Vec<i64> {
+    let changes: Vec<i64> = []
+    for _ in 0..SERIES_DAYS { changes.push(0) }
+    let start = 0
+    for a in ledger.accounts {
+        if a.id == id { start = a.opening_cents }
+    }
+    let credit = is_credit(account_kind(ledger, id))
+    let first_day = (day_number(today) ?? 0) - SERIES_DAYS.to_i64() + 1
+    for e in ledger.entries {
+        let change = balance_change(e, id, credit)
+        if change == 0 { continue }
+        let offset = (day_number(e.occurred_on) ?? first_day - 1) - first_day
+        if offset < 0 {
+            start += change
+        } else {
+            // account_balance counts entries dated after today, so they belong to the last point.
+            changes[std.num.min(offset.to_u64(), SERIES_DAYS - 1)] += change
+        }
+    }
+    let out: Vec<i64> = []
+    for change in changes {
+        start += change
+        out.push(start)
+    }
+    out
+}
+
+priv fn day_number(iso: str) -> Option<i64> {
+    let date = std.time.parse_date(iso) catch {
+        std.Malformed { .. } => return .None
+    }
+    .Some(std.time.days_from_civil(date))
+}
+
+/// Every entry that names the account, including voided ones and transfers on either side.
+pub fn account_entries(ledger: Ledger, id: i64) -> Vec<Entry> {
+    let out: Vec<Entry> = []
+    for e in ledger.entries {
+        if e.account_id == id || (e.kind is .Transfer && e.to_account_id == id) { out.push(e.clone()) }
+    }
+    out
 }
 
 pub fn net_worth(ledger: Ledger) -> i64 {

@@ -191,6 +191,73 @@ test "sidebar toggle still flips the studio rail" {
     assert s.sidebar_open
 }
 
+test "a second click on an account opens its ledger" {
+    let s = boot_sample("2026-12-29")
+    apply(mut s, .Tab { ix: 2 })
+    apply(mut s, .PickAccount { id: 1 })
+    assert s.tab == 2
+    assert s.selected_row == 0
+    apply(mut s, .PickAccount { id: 2 })
+    assert s.tab == 2
+    assert s.selected_row == 1
+    apply(mut s, .PickAccount { id: 2 })
+    assert s.tab == 1
+    assert s.ledger_account == 2
+    assert s.selected_row == 0
+    apply(mut s, .AllEntries)
+    assert s.tab == 1
+    assert s.ledger_account == 0
+}
+
+test "two clicks with another action between them keep the account selected" {
+    let s = boot_sample("2026-12-29")
+    apply(mut s, .Tab { ix: 2 })
+    apply(mut s, .PickAccount { id: 2 })
+    apply(mut s, .DismissNotice)
+    apply(mut s, .PickAccount { id: 2 })
+    assert s.tab == 2
+    assert s.selected_row == 1
+}
+
+test "tabs and a clean start clear the account ledger" {
+    let s = boot_sample("2026-12-29")
+    apply(mut s, .Tab { ix: 2 })
+    apply(mut s, .PickAccount { id: 1 })
+    apply(mut s, .PickAccount { id: 1 })
+    assert s.ledger_account == 1
+    apply(mut s, .Tab { ix: 1 })
+    assert s.tab == 1
+    assert s.ledger_account == 0
+    apply(mut s, .Tab { ix: 2 })
+    apply(mut s, .PickAccount { id: 1 })
+    apply(mut s, .PickAccount { id: 1 })
+    apply(mut s, .OpenAccountDialog)
+    assert s.ledger_account == 0
+    apply(mut s, .CloseAccountDialog)
+    apply(mut s, .PickAccount { id: 1 })
+    apply(mut s, .PickAccount { id: 1 })
+    apply(mut s, .StartClean)
+    assert s.ledger_account == 0
+}
+
+test "voiding and adding from an account ledger keep that account open" {
+    let s = boot_sample("2026-12-29")
+    apply(mut s, .Tab { ix: 2 })
+    apply(mut s, .PickAccount { id: 3 })
+    apply(mut s, .PickAccount { id: 3 })
+    apply(mut s, .Void { id: 4 })
+    assert s.ledger_account == 3
+    assert account_entries(s.ledger, 3).len() == 1
+    apply(mut s, .OpenEntryDialog)
+    assert s.account_ix == 2
+    assert s.to_ix != 2
+    apply(mut s, .Amount { value: "12.50" })
+    apply(mut s, .Payee { value: "Corner Market" })
+    apply(mut s, .SaveEntry)
+    assert s.ledger_account == 3
+    assert account_entries(s.ledger, 3).len() == 2
+}
+
 test "editing an entry opens the sheet with the selected values" {
     let s = boot_sample("2026-12-29")
     apply(mut s, .Tab { ix: 1 })
@@ -588,4 +655,41 @@ test "editing or voiding a spent gift card reload shows an error" {
     apply(mut s, .Void { id: 1 })
     assert s.error.is_empty()
     assert account_balance(s.ledger, 1) == 1000
+}
+
+test "account actions follow the selected account, and a card's ledger starts entries on that card" {
+    let s = card_model(100000, 500000)
+    apply(mut s, .Tab { ix: 2 })
+    apply(mut s, .PickAccount { id: 2 })
+    assert s.selected_row == 1
+    apply(mut s, .EditTerms { id: 2, field: .Limit })
+    type_terms(mut s, [9, 0, 0])
+    apply(mut s, .SaveTerms)
+    assert s.tab == 2
+    assert s.selected_row == 1
+    assert credit_over_limit(s.ledger, 2)
+    apply(mut s, .PickAccount { id: 2 })
+    assert s.tab == 2
+    apply(mut s, .PickAccount { id: 2 })
+    assert s.tab == 1
+    assert s.ledger_account == 2
+    apply(mut s, .OpenEntryDialog)
+    assert s.account_ix == 1
+    assert s.entry_rate == "24.99"
+}
+
+test "a gift card transfer that is refused leaves the card entry and its rate alone" {
+    let s = card_model(0, 500000)
+    let gift = add_account(mut s.ledger, "Cafe card", .GiftCard, 1000)?
+    let id = add_entry(mut s.ledger, .Spend, 2, 0, 5000, "", "Cafe", "", "2026-12-10")?
+    apply(mut s, .EditEntry { id })
+    apply(mut s, .Kind { ix: 2 })
+    apply(mut s, .Account { ix: account_ix(s.ledger, gift) })
+    apply(mut s, .ToAccount { ix: 2 })
+    assert s.entry_rate == "19.99"
+    apply(mut s, .SaveEntry)
+    assert s.error == "That would take the gift card below $0.00."
+    assert s.entry_dialog
+    assert s.ledger.entries[0].kind is .Spend
+    assert s.ledger.entries[0].interest_bps == 2499
 }

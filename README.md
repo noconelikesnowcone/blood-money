@@ -8,6 +8,7 @@ The native app stores the ledger in SQLite. A browser preview of the same Blood 
 
 - See net worth, this month's income and spending, and spending by category
 - Browse the ledger, add an entry, mark it pending or posted, edit it for a correction, and void an entry
+- See each account's last 30 days as a sparkline, and click an account twice to open its own ledger
 - Add checking, savings, petty cash, credit, gift card, digital cash, or investment accounts
 - Update an investment account's market value
 - Keep a savings account's interest rate and minimum balance, and a credit card's interest rate and limit
@@ -27,6 +28,8 @@ Entries on a credit card, including transfers to or from one, save an interest r
 Gift cards hold a stored amount that spending and transfers out use up. The remaining balance stays on Accounts, including `$0.00`, and cannot go below zero. Income on the card, or a transfer to it, reloads it. Adding, editing, or voiding an entry is refused with a short message when it would take the card below zero, such as voiding a reload that has already been spent. Pending entries count toward the remaining balance.
 
 Each live entry is pending or posted. New entries start posted. Pending entries still change balances and monthly totals. Existing ledger files load as posted. Edit opens the same entry sheet so amount, payee, category, date, accounts, note, and status can be corrected.
+
+Each row on Accounts has a sparkline of that account's end-of-day balance over the last 30 days, ending at the current balance. Credit accounts plot debt. The ledger keeps no history of market values, so updating an investment moves its whole line to the new value. The first click on an account selects it, and a second click opens the ledger with only that account's entries, including transfers in or out and voided entries. All entries, or any tab, returns to the full ledger.
 
 Amounts are stored as integer cents. The first launch asks whether to start with a clean ledger or load the labeled sample. A sample ledger can be cleared later with Start clean.
 
