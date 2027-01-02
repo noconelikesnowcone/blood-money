@@ -15,6 +15,16 @@ priv fn prime(bps: i64, as_of: str) -> Result<RateQuote, LookupError> {
     .Ok(RateQuote { bps, as_of: as_of.clone() })
 }
 
+test "the gear message opens Settings" {
+    let s = native_model()
+    apply(mut s, .Tab { ix: 1 })
+    assert s.tab == 1
+    apply(mut s, .OpenSettings)
+    assert s.tab == 4
+    apply(mut s, .Tab { ix: 0 })
+    assert s.tab == 0
+}
+
 test "Settings opens with no country chosen and stores the one picked" {
     let s = native_model()
     apply(mut s, .Tab { ix: 4 })
