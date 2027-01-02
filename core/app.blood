@@ -730,7 +730,8 @@ priv fn terms_action(a: Account, field: TermsField) -> str {
     match field {
         .Rate => "${verb} rate "
         .Limit => "${verb} limit "
-        .Minimum => "${verb} minimum "
+        // The browser sizes labels by letter count, so this many wide letters need extra room.
+        .Minimum => "${verb} minimum     "
     }
 }
 
