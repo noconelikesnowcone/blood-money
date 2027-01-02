@@ -257,3 +257,173 @@ test "a card's first rate fills its earlier entries once" {
     assert saved_rate(ledger, id) == 2499
     assert entry_rate_bps(ledger, ledger.entries[0]) == .Some(2499)
 }
+
+test "gift card spends down to zero and no further" {
+    let ledger = empty_ledger()
+    let checking = add_account(mut ledger, "Checking", .Checking, 0)?
+    let card = add_account(mut ledger, "Harbor Market card", .GiftCard, 5000)?
+    let _ = add_entry(mut ledger, .Spend, card, 0, 3000, "Groceries", "Harbor Market", "", "2026-12-14")?
+    let next = ledger.next_entry_id
+    assert add_error(mut ledger, .Spend, card, 0, 2001) == .Some(.GiftCardShort)
+    assert add_error(mut ledger, .Transfer, card, checking, 2001) == .Some(.GiftCardShort)
+    assert ledger.entries.len() == 1
+    assert ledger.next_entry_id == next
+    assert add_error(mut ledger, .Transfer, card, checking, 2000) == .None
+    assert account_balance(ledger, card) == 0
+    assert add_error(mut ledger, .Spend, card, 0, 1) == .Some(.GiftCardShort)
+    assert account_balance(ledger, card) == 0
+}
+
+test "gift card opening amount cannot be negative" {
+    let ledger = empty_ledger()
+    let err: Option<LedgerError> = .None
+    let _ = add_account(mut ledger, "Cafe card", .GiftCard, -1) catch {
+        e => {
+            err = .Some(e)
+            0i64
+        }
+    }
+    assert err == .Some(.NegativeGiftCard)
+    assert ledger.accounts.is_empty()
+    let empty = add_account(mut ledger, "Cafe card", .GiftCard, 0)?
+    assert account_balance(ledger, empty) == 0
+    let overdrawn = add_account(mut ledger, "Checking", .Checking, -500)?
+    assert account_balance(ledger, overdrawn) == -500
+}
+
+test "income and transfers in reload a gift card" {
+    let ledger = empty_ledger()
+    let checking = add_account(mut ledger, "Checking", .Checking, 10000)?
+    let card = add_account(mut ledger, "Cafe card", .GiftCard, 0)?
+    let _ = add_entry(mut ledger, .Income, card, 0, 1500, "Gift", "Aunt May", "", "2026-12-10")?
+    let _ = add_entry(mut ledger, .Transfer, checking, card, 2500, "", "", "", "2026-12-11")?
+    assert account_balance(ledger, card) == 4000
+    assert add_error(mut ledger, .Spend, card, 0, 4000) == .None
+    assert account_balance(ledger, card) == 0
+}
+
+test "voiding a spent gift card reload is rejected" {
+    let ledger = empty_ledger()
+    let checking = add_account(mut ledger, "Checking", .Checking, 10000)?
+    let card = add_account(mut ledger, "Cafe card", .GiftCard, 1000)?
+    let income = add_entry(mut ledger, .Income, card, 0, 500, "Gift", "Aunt May", "", "2026-12-10")?
+    let transfer = add_entry(mut ledger, .Transfer, checking, card, 2000, "", "", "", "2026-12-11")?
+    let spend = add_entry(mut ledger, .Spend, card, 0, 3200, "Dining", "Cafe", "", "2026-12-12")?
+    assert void_overdraws_gift_card(ledger, income)
+    assert !void_entry(mut ledger, income)
+    assert !void_entry(mut ledger, transfer)
+    assert live_entry_count(ledger) == 3
+    assert account_balance(ledger, card) == 300
+    assert account_balance(ledger, checking) == 8000
+    assert void_entry(mut ledger, spend)
+    assert void_entry(mut ledger, transfer)
+    assert void_entry(mut ledger, income)
+    assert account_balance(ledger, card) == 1000
+    assert !void_overdraws_gift_card(ledger, income)
+    assert !void_entry(mut ledger, 99)
+}
+
+test "voiding a transfer between gift cards protects the card that received it" {
+    let ledger = empty_ledger()
+    let from = add_account(mut ledger, "Cafe card", .GiftCard, 2000)?
+    let to = add_account(mut ledger, "Market card", .GiftCard, 0)?
+    let move_id = add_entry(mut ledger, .Transfer, from, to, 2000, "", "", "", "2026-12-10")?
+    let _ = add_entry(mut ledger, .Spend, to, 0, 500, "Food", "Market", "", "2026-12-11")?
+    assert !void_entry(mut ledger, move_id)
+    assert account_balance(ledger, from) == 0
+    assert account_balance(ledger, to) == 1500
+}
+
+test "editing an entry cannot leave a gift card below zero" {
+    let ledger = empty_ledger()
+    let checking = add_account(mut ledger, "Checking", .Checking, 10000)?
+    let card = add_account(mut ledger, "Cafe card", .GiftCard, 1000)?
+    let other = add_account(mut ledger, "Market card", .GiftCard, 400)?
+    let reload = add_entry(mut ledger, .Income, card, 0, 2000, "Gift", "Aunt May", "", "2026-12-10")?
+    let spend = add_entry(mut ledger, .Spend, card, 0, 2500, "Dining", "Cafe", "", "2026-12-11")?
+    let groceries = add_entry(mut ledger, .Spend, checking, 0, 600, "Food", "Market", "", "2026-12-12")?
+
+    assert edit_error(mut ledger, spend, .Spend, card, 0, 3001) == .Some(.GiftCardShort)
+    assert edit_error(mut ledger, reload, .Income, card, 0, 1499) == .Some(.GiftCardShort)
+    assert edit_error(mut ledger, reload, .Spend, card, 0, 2000) == .Some(.GiftCardShort)
+    assert edit_error(mut ledger, reload, .Income, checking, 0, 2000) == .Some(.GiftCardShort)
+    assert edit_error(mut ledger, reload, .Transfer, card, checking, 2000) == .Some(.GiftCardShort)
+    assert edit_error(mut ledger, groceries, .Spend, card, 0, 600) == .Some(.GiftCardShort)
+    assert edit_error(mut ledger, groceries, .Spend, other, 0, 600) == .Some(.GiftCardShort)
+    assert account_balance(ledger, card) == 500
+    assert account_balance(ledger, other) == 400
+    assert account_balance(ledger, checking) == 9400
+
+    assert edit_error(mut ledger, spend, .Spend, card, 0, 3000) == .None
+    assert account_balance(ledger, card) == 0
+    assert edit_error(mut ledger, reload, .Transfer, checking, card, 2000) == .None
+    assert account_balance(ledger, card) == 0
+    assert account_balance(ledger, checking) == 7400
+}
+
+test "pending gift card entries count toward the remaining balance" {
+    let ledger = empty_ledger()
+    let card = add_account(mut ledger, "Cafe card", .GiftCard, 1000)?
+    let id = add_entry(mut ledger, .Spend, card, 0, 800, "Dining", "Cafe", "", "2026-12-10")?
+    assert set_entry_status(mut ledger, id, .Pending)
+    assert account_balance(ledger, card) == 200
+    assert add_error(mut ledger, .Spend, card, 0, 201) == .Some(.GiftCardShort)
+    assert edit_error(mut ledger, id, .Spend, card, 0, 1001) == .Some(.GiftCardShort)
+    assert set_entry_status(mut ledger, id, .Posted)
+    assert account_balance(ledger, card) == 200
+}
+
+test "a gift card already below zero can be paid up but not lowered" {
+    let ledger = empty_ledger()
+    ledger.accounts.push(Account { id: 1, name: "Old card", kind: .GiftCard, opening_cents: -1000 })
+    ledger.next_account_id = 2
+    assert add_error(mut ledger, .Spend, 1, 0, 1) == .Some(.GiftCardShort)
+    assert add_error(mut ledger, .Income, 1, 0, 400) == .None
+    assert account_balance(ledger, 1) == -600
+    assert add_error(mut ledger, .Income, 1, 0, 600) == .None
+    assert account_balance(ledger, 1) == 0
+}
+
+test "overspending other account kinds is still allowed" {
+    let ledger = empty_ledger()
+    let cash = add_account(mut ledger, "Wallet", .Cash, 1000)?
+    let id = add_entry(mut ledger, .Income, cash, 0, 500, "Pay", "Studio", "", "2026-12-10")?
+    assert add_error(mut ledger, .Spend, cash, 0, 5000) == .None
+    assert void_entry(mut ledger, id)
+    assert account_balance(ledger, cash) == -4000
+}
+
+test "no sequence of adds, edits, and voids leaves a gift card below zero" (seed: u64, mut t: std.Tape) {
+    let ledger = empty_ledger()
+    let _ = add_account(mut ledger, "Checking", .Checking, 1000)?
+    let _ = add_account(mut ledger, "Cafe card", .GiftCard, 1000)?
+    let _ = add_account(mut ledger, "Market card", .GiftCard, 0)?
+    for _step in 0..60 {
+        let kind = entry_from_ix(t.pick(3))
+        let from = t.pick(3).to_i64() + 1
+        let to = t.pick(3).to_i64() + 1
+        let amount = t.pick(1500).to_i64() + 1
+        let id = t.pick(ledger.entries.len() + 1).to_i64()
+        match t.pick(3) {
+            0 => { let _ = void_entry(mut ledger, id) }
+            1 => { let _ = edit_error(mut ledger, id, kind, from, to, amount) }
+            _ => { let _ = add_error(mut ledger, kind, from, to, amount) }
+        }
+        assert account_balance(ledger, 2) >= 0
+        assert account_balance(ledger, 3) >= 0
+    }
+}
+
+priv fn add_error(mut ledger: Ledger, kind: EntryKind, from: i64, to: i64, cents: i64) -> Option<LedgerError> {
+    let _ = add_entry(mut ledger, kind, from, to, cents, "", "Cafe", "", "2026-12-20") catch {
+        err => return .Some(err)
+    }
+    .None
+}
+
+priv fn edit_error(mut ledger: Ledger, id: i64, kind: EntryKind, from: i64, to: i64, cents: i64) -> Option<LedgerError> {
+    let _ = update_entry(mut ledger, id, kind, from, to, cents, "", "Cafe", "", "2026-12-20", .Posted) catch {
+        err => return .Some(err)
+    }
+    .None
+}

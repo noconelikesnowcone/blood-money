@@ -502,3 +502,90 @@ test "a transfer takes the rate of the card it touches" {
     assert s.entry_card == 0
     assert s.entry_rate.is_empty()
 }
+
+priv fn boot_gift_card(opening: str) -> Model {
+    let s = boot_clean("2026-12-29")
+    apply(mut s, .OpenAccountDialog)
+    apply(mut s, .AccountKind { ix: 4 })
+    apply(mut s, .NewAccountName { value: "Cafe card" })
+    apply(mut s, .Opening { value: opening.clone() })
+    apply(mut s, .SaveAccount)
+    s
+}
+
+priv fn save_gift_entry(mut s: Model, kind_ix: u64, amount: str) {
+    apply(mut s, .OpenEntryDialog)
+    apply(mut s, .Kind { ix: kind_ix })
+    apply(mut s, .Amount { value: amount.clone() })
+    apply(mut s, .Payee { value: "Cafe" })
+    apply(mut s, .SaveEntry)
+}
+
+test "a gift card below zero cannot be added" {
+    let s = boot_clean("2026-12-29")
+    apply(mut s, .OpenAccountDialog)
+    apply(mut s, .AccountKind { ix: 4 })
+    apply(mut s, .NewAccountName { value: "Cafe card" })
+    s.opening = "-5.00"
+    apply(mut s, .SaveAccount)
+    assert s.account_dialog
+    assert s.error == "A gift card cannot start below $0.00."
+    assert s.ledger.accounts.is_empty()
+    apply(mut s, .Opening { value: "0" })
+    apply(mut s, .SaveAccount)
+    assert !s.account_dialog
+    assert format_cents(account_balance(s.ledger, 1)) == "$0.00"
+}
+
+test "a gift card overspend keeps the entry sheet open with an error" {
+    let s = boot_gift_card("25.00")
+    save_gift_entry(mut s, 0, "25.01")
+    assert s.entry_dialog
+    assert s.error == "That would take the gift card below $0.00."
+    assert s.amount == "25.01"
+    assert s.ledger.entries.is_empty()
+    apply(mut s, .Amount { value: "25.00" })
+    apply(mut s, .SaveEntry)
+    assert !s.entry_dialog
+    assert s.error.is_empty()
+    assert format_cents(account_balance(s.ledger, 1)) == "$0.00"
+}
+
+test "a pending gift card overspend is rejected" {
+    let s = boot_gift_card("10.00")
+    apply(mut s, .OpenEntryDialog)
+    apply(mut s, .Status { ix: 1 })
+    apply(mut s, .Amount { value: "10.01" })
+    apply(mut s, .Payee { value: "Cafe" })
+    apply(mut s, .SaveEntry)
+    assert s.entry_dialog
+    assert !s.error.is_empty()
+    assert s.ledger.entries.is_empty()
+}
+
+test "editing or voiding a spent gift card reload shows an error" {
+    let s = boot_gift_card("10.00")
+    save_gift_entry(mut s, 1, "15.00")
+    save_gift_entry(mut s, 0, "20.00")
+    assert account_balance(s.ledger, 1) == 500
+    apply(mut s, .EditEntry { id: 1 })
+    apply(mut s, .Amount { value: "9.99" })
+    apply(mut s, .SaveEntry)
+    assert s.entry_dialog
+    assert s.edit_id == 1
+    assert s.error == "That would take the gift card below $0.00."
+    apply(mut s, .CloseEntryDialog)
+    s.dirty = false
+    apply(mut s, .ArmVoid { id: 1 })
+    apply(mut s, .Void { id: 1 })
+    assert s.error == "That would take the gift card below $0.00."
+    assert s.void_armed == 0
+    assert !s.dirty
+    assert live_entry_count(s.ledger) == 2
+    assert account_balance(s.ledger, 1) == 500
+    apply(mut s, .Void { id: 2 })
+    assert s.error.is_empty()
+    apply(mut s, .Void { id: 1 })
+    assert s.error.is_empty()
+    assert account_balance(s.ledger, 1) == 1000
+}

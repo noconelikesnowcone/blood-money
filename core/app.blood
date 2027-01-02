@@ -849,7 +849,7 @@ priv fn draw_accounts(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
 
 priv fn draw_account_dialog(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
     let kind = kind_from_ix(s.account_kind_ix)
-    let opening_label = if is_investment(kind) { "Market value " } else if is_credit(kind) { "Opening debt " } else { "Opening balance " }
+    let opening_label = if is_investment(kind) { "Market value " } else if is_credit(kind) { "Opening debt " } else if is_gift_card(kind) { "Stored amount " } else { "Opening balance " }
     serumui.components.sheet(mut v, "acct-sheet", "Add account ", p, { mut v =>
         if !s.error.is_empty() {
             let err = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_MEDIUM), color: .Some(p.danger) })
@@ -1579,6 +1579,9 @@ pub fn apply(mut s: Model, move msg: Msg) {
                 s.dirty = true
                 s.void_armed = 0
                 s.status = "Entry voided."
+            } else if void_overdraws_gift_card(s.ledger, id) {
+                s.void_armed = 0
+                s.error = ledger_error_text(.GiftCardShort)
             }
         }
         .SaveAccount => save_account(mut s)

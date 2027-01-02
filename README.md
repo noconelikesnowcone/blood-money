@@ -24,6 +24,8 @@ Adding a savings account asks for an interest rate and a minimum balance, which 
 
 Entries on a credit card, including transfers to or from one, save an interest rate. It starts as the card's rate, can be changed on that entry, and stays as saved when the card's rate changes later. A transfer between two cards uses the card the money comes from. Accounts from an older ledger file show **Set rate**, **Set limit**, or **Set minimum** until those values are saved. The first rate saved on an older card also fills in that card's existing entries.
 
+Gift cards hold a stored amount that spending and transfers out use up. The remaining balance stays on Accounts, including `$0.00`, and cannot go below zero. Income on the card, or a transfer to it, reloads it. Adding, editing, or voiding an entry is refused with a short message when it would take the card below zero, such as voiding a reload that has already been spent. Pending entries count toward the remaining balance.
+
 Each live entry is pending or posted. New entries start posted. Pending entries still change balances and monthly totals. Existing ledger files load as posted. Edit opens the same entry sheet so amount, payee, category, date, accounts, note, and status can be corrected.
 
 Amounts are stored as integer cents. The first launch asks whether to start with a clean ledger or load the labeled sample. A sample ledger can be cleared later with Start clean.
