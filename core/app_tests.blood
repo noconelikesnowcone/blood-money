@@ -755,3 +755,19 @@ test "a card entry dated after local today can change its rate without moving" {
     apply(mut s, .SaveEntry)
     assert s.error == "Pick today or an earlier date."
 }
+
+test "a rising series produces rising sparkline points and a flat series stays level" {
+    let rising: Vec<i64> = [100, 200, 400]
+    let ys = sparkline_ys(rising, 24.0)
+    assert ys.len() == 3
+    // Canvas y grows downward, so a rising balance draws a rising line with smaller y.
+    assert ys[0] > ys[1]
+    assert ys[1] > ys[2]
+    let flat: Vec<i64> = [2500, 2500, 2500, 2500]
+    let level = sparkline_ys(flat, 24.0)
+    assert level.len() == 4
+    assert level[0] == 12.0
+    assert level[1] == 12.0
+    assert level[2] == 12.0
+    assert level[3] == 12.0
+}

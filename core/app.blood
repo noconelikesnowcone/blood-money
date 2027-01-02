@@ -932,15 +932,67 @@ priv fn draw_accounts(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
     }
 }
 
+/// Canvas y for each balance. Higher balances sit nearer the top. A flat series stays on the midline.
+pub fn sparkline_ys(series: Vec<i64>, h: f32) -> Vec<f32> {
+    let out: Vec<f32> = []
+    if series.is_empty() { return out }
+    let height = if std.f32.is_finite(h) && h > 0.0 { h } else { 24.0 }
+    let pad: f32 = 1.5
+    let inner = std.num.max(height - pad * 2.0, 1.0)
+    let low = series[0]
+    let high = series[0]
+    for cents in series {
+        low = std.num.min(low, cents)
+        high = std.num.max(high, cents)
+    }
+    if high == low {
+        let mid = height * 0.5
+        for _ in 0..series.len() { out.push(mid) }
+        return out
+    }
+    // f32 loses cents on large balances, so scale each day's distance from the lowest one.
+    let span = (high - low).to_f32()
+    for cents in series {
+        let t = (cents - low).to_f32() / span
+        out.push(pad + (1.0 - t) * inner)
+    }
+    out
+}
+
+priv fn paint_balance_sparkline(mut c: ui.canvas.Ctx, ys: Vec<f32>, w: f32, h: f32, ink: ui.Color, fill: ui.Color) {
+    let n = ys.len()
+    if n == 0 { return }
+    let pad: f32 = 1.5
+    let inner_w = std.num.max(w - pad * 2.0, 1.0)
+    let step = if n > 1 { inner_w / (n - 1).to_f32() } else { 0.0 }
+    let stroke = ui.canvas.StrokeStyle { width: 1.25, ink, caps: ui.CAP_ROUND }
+    if n == 1 {
+        let y = ys[0]
+        ui.canvas.Ctx.line(mut c, ui.canvas.Pt.new(pad, y), ui.canvas.Pt.new(w - pad, y), stroke)
+        return
+    }
+    let bottom = h - pad
+    for i in 1..n {
+        let x0 = pad + (i - 1).to_f32() * step
+        let x1 = pad + i.to_f32() * step
+        let y0 = ys[i - 1]
+        let y1 = ys[i]
+        ui.canvas.Ctx.tri_solid(mut c, ui.canvas.Pt.new(x0, y0), ui.canvas.Pt.new(x1, y1), ui.canvas.Pt.new(x1, bottom), fill, 0u32)
+        ui.canvas.Ctx.tri_solid(mut c, ui.canvas.Pt.new(x0, y0), ui.canvas.Pt.new(x1, bottom), ui.canvas.Pt.new(x0, bottom), fill, 0u32)
+        ui.canvas.Ctx.line(mut c, ui.canvas.Pt.new(x0, y0), ui.canvas.Pt.new(x1, y1), stroke)
+    }
+}
+
 priv fn draw_balance_sparkline(s: Model, mut v: ui.View<Msg>, id: i64, p: serumui.Palette) {
     let series = account_balance_series(s.ledger, id, s.today)
-    let low = series[0]
-    for cents in series { low = std.num.min(low, cents) }
-    // f32 loses cents on large balances, so plot each day's distance from the lowest one.
-    let values: Vec<f32> = []
-    for cents in series { values.push((cents - low).to_f32()) }
-    let quiet = serumui.Palette { accent: p.muted, ..p }
-    serumui.components.sparkline(mut v, "spark", values, if phone(v) { 60.0 } else { 90.0 }, 24.0, quiet)
+    let w: f32 = if phone(v) { 60.0 } else { 90.0 }
+    let h: f32 = 24.0
+    let ys = sparkline_ys(series, h)
+    let ink = p.muted
+    let fill = p.muted.with_alpha(0.16)
+    v.canvas_static("spark", ui.Size { w, h }) { mut c =>
+        paint_balance_sparkline(mut c, ys.clone(), w, h, ink, fill)
+    }
 }
 
 priv fn draw_account_dialog(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
