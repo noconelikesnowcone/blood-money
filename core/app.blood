@@ -4,6 +4,12 @@ namespace blood_money
 @derive(Copy, Eq)
 pub enum TermsField { Rate, Limit, Minimum }
 
+@derive(Copy, Eq)
+pub struct Place {
+    pub tab: u64
+    pub account: i64
+}
+
 @derive(Eq)
 pub enum Msg {
     Tab { ix: u64 }
@@ -60,7 +66,10 @@ pub enum Msg {
     ToggleSidebar
     OpenSettings
     PickAccount { id: i64 }
-    AllEntries
+    NavBack
+    NavForward
+    PrevAccount
+    NextAccount
     PickRow { ix: u64 }
     FocusMoney
     Rate { value: str }
@@ -116,6 +125,8 @@ pub struct Model {
     pub selected_row: u64 = 0
     pub picked_account: i64 = 0
     pub ledger_account: i64 = 0
+    pub history: Vec<Place> = []
+    pub history_ix: u64 = 0
     pub cal: str = "2026-12-01"
     pub edit_id: i64 = 0
     pub status_ix: u64 = 0
@@ -177,6 +188,7 @@ pub fn boot(today: str, move ledger: Ledger, sample: bool) -> Model {
         notes_doc
         notes_pane
         cal: today.clone()
+        history: [Place { tab: 0, account: 0 }]
     }
 }
 
@@ -374,6 +386,8 @@ pub fn draw(s: Model, mut v: ui.View<Msg>) {
         } else if s.terms_dialog {
             draw_terms_dialog(s, mut v, p)
         }
+        v.key(.Left, ui.Mods { opt: true }, .NavBack)
+        v.key(.Right, ui.Mods { opt: true }, .NavForward)
     }
 }
 
@@ -533,9 +547,9 @@ priv fn draw_live_studio_header(s: Model, mut v: ui.View<Msg>, p: serumui.Palett
     })
     v.col("studio-head-bar", ui.Box { w: .Fill, h: .Hug, gap: 0.0 }) { mut v =>
         v.row("studio-head", ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center, style: bar_st }) { mut v =>
+            draw_history_nav(s, mut v, p)
             v.col("studio-titles", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
-                let title_st = v.style(ui.Style { font: ui.Font.sized(18.0, ui.FACE_SEMIBOLD), color: .Some(p.text) })
-                v.text("studio-title", tab_title(s.tab), title_st)
+                draw_page_title(s, mut v, p, 18.0)
                 let sub_st = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(p.faint) })
                 v.text("studio-sub", pad(month_title(s.today, s.today)), sub_st)
             }
@@ -559,8 +573,15 @@ priv fn draw_live_desk(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
     })
     v.col("desk-head-bar", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
         v.row("desk-head", ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center, style: head_st }) { mut v =>
-            let brand_st = v.style(ui.Style { font: ui.Font.sized(15.0, ui.FACE_MEDIUM), color: .Some(p.muted) })
-            v.text("desk-brand", if s.tab == 4 { "Settings " } else { "Blood Money " }, brand_st)
+            draw_history_nav(s, mut v, p)
+            if s.tab == 2 && s.ledger_account != 0 && !phone(v) {
+                v.col("desk-titles", ui.Box { w: .Fill, h: .Hug, gap: 0.0 }) { mut v =>
+                    draw_page_title(s, mut v, p, 15.0)
+                }
+            } else {
+                let brand_st = v.style(ui.Style { font: ui.Font.sized(15.0, ui.FACE_MEDIUM), color: .Some(p.muted) })
+                v.text("desk-brand", if s.tab == 4 { "Settings " } else { "Blood Money " }, brand_st)
+            }
             v.space()
             if s.sample {
                 let sample_st = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_MEDIUM), color: .Some(p.warn) })
@@ -568,6 +589,11 @@ priv fn draw_live_desk(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
             }
             draw_quiet_action(mut v, "desk-add", "Add entry ", p, .OpenEntryDialog)
             draw_settings_gear(s, mut v, p, "desk-gear", false)
+        }
+        if s.tab == 2 && s.ledger_account != 0 && phone(v) {
+            v.row("desk-account-title", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                draw_page_title(s, mut v, p, 16.0)
+            }
         }
         if s.sample || !phone(v) {
             v.row("desk-sub", ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
@@ -643,6 +669,74 @@ priv fn tab_title(tab: u64) -> str {
         3 => "Notes "
         4 => "Settings "
         _ => "Overview "
+    }
+}
+
+priv fn page_title(s: Model) -> str {
+    if s.tab == 2 && s.ledger_account != 0 {
+        let name = account_name(s.ledger, s.ledger_account)
+        name.push(" ")
+        return name
+    }
+    tab_title(s.tab)
+}
+
+priv fn draw_page_title(s: Model, mut v: ui.View<Msg>, p: serumui.Palette, size: f32) {
+    let title_st = v.style(ui.Style { font: ui.Font.sized(size, ui.FACE_SEMIBOLD), color: .Some(p.text) })
+    if s.tab == 2 && s.ledger_account != 0 {
+        v.row("page-title", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+            draw_account_kind_icon(mut v, account_kind(s.ledger, s.ledger_account), p.muted)
+            v.text("title", page_title(s), title_st)
+        }
+    } else {
+        v.text("title", page_title(s), title_st)
+    }
+}
+
+priv fn paint_chevron(mut c: ui.canvas.Ctx, ink: ui.Color, left: bool) {
+    let stroke = ui.canvas.StrokeStyle { width: 1.4, ink, caps: ui.CAP_ROUND }
+    if left {
+        ui.canvas.Ctx.line(mut c, ui.canvas.Pt.new(10.2, 3.4), ui.canvas.Pt.new(5.4, 8.0), stroke)
+        ui.canvas.Ctx.line(mut c, ui.canvas.Pt.new(5.4, 8.0), ui.canvas.Pt.new(10.2, 12.6), stroke)
+    } else {
+        ui.canvas.Ctx.line(mut c, ui.canvas.Pt.new(5.8, 3.4), ui.canvas.Pt.new(10.6, 8.0), stroke)
+        ui.canvas.Ctx.line(mut c, ui.canvas.Pt.new(10.6, 8.0), ui.canvas.Pt.new(5.8, 12.6), stroke)
+    }
+}
+
+priv fn can_go_back(s: Model) -> bool {
+    s.history_ix > 0 && s.history_ix < s.history.len()
+}
+
+priv fn can_go_forward(s: Model) -> bool {
+    s.history_ix + 1 < s.history.len()
+}
+
+priv fn draw_history_button(mut v: ui.View<Msg>, key: str, label: str, left: bool, enabled: bool, p: serumui.Palette, move msg: Msg) {
+    let ink = if enabled { p.text } else { p.faint }
+    let hit = v.style(ui.Style {
+        bg: .Some(ui.Color.clear())
+        hover_bg: .Some(if enabled { p.selected } else { ui.Color.clear() })
+        pressed_bg: .Some(p.text.with_alpha(0.14))
+        radius: 8.0
+    })
+    v.stack(key, ui.Box { w: .Fixed { pt: 26.0 }, h: .Fixed { pt: 26.0 } }) { mut v =>
+        v.button_box("action", " ", .Fill, .Fill, hit, move msg)
+        v.describe_label(label)
+        v.describe_click_label(label)
+        v.col("glyph", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            v.decorative()
+            v.canvas_static("chevron", ui.Size { w: 16.0, h: 16.0 }) { mut c =>
+                paint_chevron(mut c, ink, left)
+            }
+        }
+    }
+}
+
+priv fn draw_history_nav(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
+    v.row("history-nav", ui.Box { w: .Hug, h: .Hug, gap: 2.0, align: .Center }) { mut v =>
+        draw_history_button(mut v, "nav-back", "Back ", true, can_go_back(s), p, .NavBack)
+        draw_history_button(mut v, "nav-forward", "Forward ", false, can_go_forward(s), p, .NavForward)
     }
 }
 
@@ -947,34 +1041,26 @@ priv fn terms_label(field: TermsField) -> str {
     }
 }
 
+priv fn draw_entry_list(s: Model, mut v: ui.View<Msg>, entries: Vec<Entry>, empty: str, p: serumui.Palette) {
+    if entries.is_empty() {
+        draw_empty_line(mut v, "empty-ledger", empty, p, .OpenEntryDialog, "Add entry ")
+    } else {
+        v.col("ledger-list", ui.Box { w: .Fill, h: .Hug, gap: 0.0 }) { mut v =>
+            let n = entries.len()
+            for i in 0..n {
+                let e = entries[n - 1 - i].clone()
+                draw_ledger_row(s, mut v, e, i, p)
+            }
+        }
+    }
+}
+
 priv fn draw_ledger(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
     draw_panel(mut v, "ledger-panel", p) { mut v =>
         if s.ledger.accounts.is_empty() {
             draw_empty_line(mut v, "need-acct", "Add an account first. ", p, .OpenAccountDialog, "Add account ")
         } else {
-            let filtered = s.ledger_account != 0
-            if filtered {
-                v.row("ledger-head", ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
-                    let name_st = v.style(ui.Style { font: ui.Font.sized(15.0, ui.FACE_SEMIBOLD), color: .Some(p.text) })
-                    v.row("account", ui.Box { w: .Fill, h: .Hug }) { mut v =>
-                        v.text("name", pad(account_name(s.ledger, s.ledger_account)), name_st)
-                    }
-                    draw_quiet_action(mut v, "all-entries", "All entries ", p, .AllEntries)
-                }
-            }
-            let entries = if filtered { account_entries(s.ledger, s.ledger_account) } else { s.ledger.entries.clone() }
-            if entries.is_empty() {
-                let copy = if filtered { "No entries for this account yet. " } else { "No entries yet. " }
-                draw_empty_line(mut v, "empty-ledger", copy, p, .OpenEntryDialog, "Add entry ")
-            } else {
-                v.col("ledger-list", ui.Box { w: .Fill, h: .Hug, gap: 0.0 }) { mut v =>
-                    let n = entries.len()
-                    for i in 0..n {
-                        let e = entries[n - 1 - i].clone()
-                        draw_ledger_row(s, mut v, e, i, p)
-                    }
-                }
-            }
+            draw_entry_list(s, mut v, s.ledger.entries.clone(), "No entries yet. ", p)
         }
     }
 }
@@ -1048,7 +1134,37 @@ priv fn entry_amount_color(e: Entry, p: serumui.Palette) -> ui.Color {
     }
 }
 
+priv fn neighbor_account(s: Model, delta: i64) -> i64 {
+    if s.ledger_account == 0 || !has_account(s.ledger, s.ledger_account) { return 0 }
+    let ix = account_ix(s.ledger, s.ledger_account)
+    if delta < 0 {
+        if ix == 0 { return 0 }
+        return s.ledger.accounts[ix - 1].id
+    }
+    if ix + 1 >= s.ledger.accounts.len() { return 0 }
+    s.ledger.accounts[ix + 1].id
+}
+
+priv fn draw_account_page(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
+    v.row("acct-page-bar", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+        if neighbor_account(s, -1) != 0 {
+            draw_quiet_action(mut v, "acct-prev", "Previous ", p, .PrevAccount)
+        }
+        v.space()
+        if neighbor_account(s, 1) != 0 {
+            draw_quiet_action(mut v, "acct-next", "Next ", p, .NextAccount)
+        }
+    }
+    draw_panel(mut v, "acct-ledger-panel", p) { mut v =>
+        draw_entry_list(s, mut v, account_entries(s.ledger, s.ledger_account), "No entries for this account yet. ", p)
+    }
+}
+
 priv fn draw_accounts(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
+    if s.ledger_account != 0 && has_account(s.ledger, s.ledger_account) {
+        draw_account_page(s, mut v, p)
+        return
+    }
     v.row("acct-bar", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
         v.space()
         draw_quiet_action(mut v, "acct-add", "Add account ", p, .OpenAccountDialog)
@@ -1807,10 +1923,7 @@ pub fn apply(mut s: Model, move msg: Msg) {
     s.picked_account = 0
     match move msg {
         .Tab { ix } => {
-            s.tab = ix
-            s.ledger_account = 0
-            s.selected_row = 0
-            s.void_armed = 0
+            visit(mut s, ix, 0)
             close_settings_picker(mut s)
         }
         .Kind { ix } => {
@@ -1940,21 +2053,27 @@ pub fn apply(mut s: Model, move msg: Msg) {
         }
         .ToggleSidebar => s.sidebar_open = !s.sidebar_open
         .OpenSettings => {
-            s.tab = 4
-            s.ledger_account = 0
-            s.selected_row = 0
-            s.void_armed = 0
+            visit(mut s, 4, 0)
             close_settings_picker(mut s)
         }
         .PickAccount { id } => {
             if id == last_picked {
-                show_ledger(mut s, id)
+                visit(mut s, 2, id)
             } else {
                 s.selected_row = account_ix(s.ledger, id)
                 s.picked_account = id
             }
         }
-        .AllEntries => show_ledger(mut s, 0)
+        .NavBack => go_back(mut s)
+        .NavForward => go_forward(mut s)
+        .PrevAccount => {
+            let id = neighbor_account(s, -1)
+            if id != 0 { visit(mut s, 2, id) }
+        }
+        .NextAccount => {
+            let id = neighbor_account(s, 1)
+            if id != 0 { visit(mut s, 2, id) }
+        }
         .PickRow { ix } => {
             s.selected_row = ix
             s.void_armed = 0
@@ -2009,11 +2128,68 @@ pub fn apply(mut s: Model, move msg: Msg) {
     }
 }
 
-priv fn show_ledger(mut s: Model, account: i64) {
-    s.tab = 1
-    s.ledger_account = account
-    s.selected_row = 0
+priv fn current_place(s: Model) -> Place {
+    Place { tab: s.tab, account: if s.tab == 2 { s.ledger_account } else { 0 } }
+}
+
+priv fn same_place(a: Place, b: Place) -> bool {
+    a.tab == b.tab && a.account == b.account
+}
+
+priv fn ensure_history(mut s: Model) {
+    if s.history.is_empty() {
+        s.history.push(current_place(s))
+        s.history_ix = 0
+    }
+}
+
+priv fn push_place(mut s: Model) {
+    ensure_history(mut s)
+    let place = current_place(s)
+    if s.history_ix < s.history.len() && same_place(s.history[s.history_ix], place) { return }
+    while s.history.len() > s.history_ix + 1 {
+        let _ = s.history.pop() catch {
+            NotFound => { break }
+        }
+    }
+    s.history.push(place)
+    s.history_ix = s.history.len() - 1
+}
+
+priv fn restore_place(mut s: Model, place: Place) {
+    s.tab = place.tab
+    s.ledger_account = if place.tab == 2 { place.account } else { 0 }
+    s.selected_row = if place.account != 0 { account_ix(s.ledger, place.account) } else { 0 }
     s.void_armed = 0
+    s.picked_account = 0
+}
+
+priv fn visit(mut s: Model, tab: u64, account: i64) {
+    s.tab = tab
+    s.ledger_account = if tab == 2 { account } else { 0 }
+    s.selected_row = if account != 0 { account_ix(s.ledger, account) } else { 0 }
+    s.void_armed = 0
+    push_place(mut s)
+}
+
+priv fn go_back(mut s: Model) {
+    ensure_history(mut s)
+    if !can_go_back(s) { return }
+    s.history_ix -= 1
+    restore_place(mut s, s.history[s.history_ix])
+}
+
+priv fn go_forward(mut s: Model) {
+    ensure_history(mut s)
+    if !can_go_forward(s) { return }
+    s.history_ix += 1
+    restore_place(mut s, s.history[s.history_ix])
+}
+
+priv fn reset_history(mut s: Model) {
+    s.history.clear()
+    s.history.push(current_place(s))
+    s.history_ix = 0
 }
 
 priv fn shift_strip(mut s: Model, delta: i64) {
@@ -2252,6 +2428,7 @@ priv fn start_clean(mut s: Model) {
     s.error = ""
     s.status = "Clean ledger ready. Add an account to begin."
     reset_notes(mut s, false)
+    reset_history(mut s)
 }
 
 priv fn load_sample(mut s: Model) {
@@ -2276,6 +2453,7 @@ priv fn load_sample(mut s: Model) {
     s.error = ""
     s.status = "Sample ledger loaded."
     reset_notes(mut s, true)
+    reset_history(mut s)
 }
 
 priv fn update_market(mut s: Model) {
@@ -2319,8 +2497,7 @@ priv fn save_journal(mut s: Model) {
 }
 
 priv fn open_account_dialog(mut s: Model) {
-    s.tab = 2
-    s.ledger_account = 0
+    visit(mut s, 2, 0)
     s.account_dialog = true
     s.entry_dialog = false
     s.market_dialog = false
@@ -2332,7 +2509,7 @@ priv fn open_account_dialog(mut s: Model) {
 }
 
 priv fn open_entry_dialog(mut s: Model) {
-    s.tab = 1
+    if !(s.tab == 2 && s.ledger_account != 0) { s.tab = 1 }
     s.entry_dialog = true
     s.account_dialog = false
     s.market_dialog = false
@@ -2360,7 +2537,7 @@ priv fn open_entry_dialog(mut s: Model) {
 priv fn open_edit_dialog(mut s: Model, id: i64) {
     let .Some(e) = entry_by_id(s.ledger, id) else { return }
     if e.voided { return }
-    s.tab = 1
+    if !(s.tab == 2 && s.ledger_account != 0) { s.tab = 1 }
     s.entry_dialog = true
     s.account_dialog = false
     s.market_dialog = false
@@ -2529,7 +2706,7 @@ priv fn save_entry(mut s: Model) {
     s.note = ""
     s.sample = false
     s.dirty = true
-    s.tab = 1
+    if s.ledger_account != 0 { s.tab = 2 } else { s.tab = 1 }
     s.entry_dialog = false
     s.edit_id = 0
     s.status_ix = 0

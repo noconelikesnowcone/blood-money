@@ -309,8 +309,12 @@ const isNavKey = key => typeof key === 'string' && (
 const keyCode = key => key === 'Enter' ? 13
   : key === 'Escape' ? 27
   : key === 'Backspace' ? 127
+  : key === 'ArrowLeft' ? 63234
+  : key === 'ArrowRight' ? 63235
   : typeof key === 'string' && key.length === 1 ? key.codePointAt(0)
   : 0
+const keyMods = e => (e.shiftKey ? 2 : 0) | (e.altKey ? 4 : 0)
+const isHistoryArrow = key => key === 'ArrowLeft' || key === 'ArrowRight'
 
 // The DOM is a keyboard and accessibility surface split between base (`#access`) and overlay
 // (`#access-overlay`) containers. Pointer hits are resolved inside Window.input, even when
@@ -589,7 +593,11 @@ export function semantics(
     if (emitClear) action(focus, 0n)
   }
   const onKeyDown = e => {
-    if (e.defaultPrevented || e.metaKey || e.altKey || e.ctrlKey || e.isComposing) {
+    if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.isComposing) {
+      noteTab(false)
+      return
+    }
+    if (e.altKey && !isHistoryArrow(e.key)) {
       noteTab(false)
       return
     }
@@ -597,6 +605,14 @@ export function semantics(
     if (isTextTarget(e.target)) {
       if (isNodeComposing(e.target) || e.keyCode === 229) {
         noteTab(false)
+        return
+      }
+      if (e.altKey && isHistoryArrow(e.key)) {
+        noteTab(false)
+        e.preventDefault()
+        setClass('pointer-focus', false)
+        if (!e.repeat) send(ev.key, keyMods(e), keyCode(e.key))
+        else if (wasPointer) send(ev.key, 0, 0)
         return
       }
       const forward = inAccess(e.target) && (
@@ -630,7 +646,7 @@ export function semantics(
       return
     }
     e.preventDefault()
-    if (!e.repeat) send(ev.key, e.shiftKey ? 2 : 0, code)
+    if (!e.repeat) send(ev.key, keyMods(e), code)
     else if (wasPointer) send(ev.key, 0, 0)
   }
   for (const c of containers) {
@@ -1304,11 +1320,12 @@ export async function start(opts = {}) {
     listen(window, 'keydown', e => {
       if (tornDown || ui.dead) return
       const noMod = !e.metaKey && !e.ctrlKey && !e.altKey
+      const altHistory = e.altKey && !e.metaKey && !e.ctrlKey && isHistoryArrow(e.key)
       const isTab = noMod && !e.isComposing && !e.defaultPrevented && e.key === 'Tab'
         && e.keyCode !== 229 && !isNodeComposing(e.target)
       sync?.noteTab(isTab ? e : false)
       let needKeyModeSync = false
-      if (noMod && !e.isComposing && !e.defaultPrevented && (e.key === 'Tab' || (!isTextTarget(e.target) && isNavKey(e.key)))) {
+      if ((noMod || altHistory) && !e.isComposing && !e.defaultPrevented && (e.key === 'Tab' || (!isTextTarget(e.target) && isNavKey(e.key)))) {
         needKeyModeSync = lastInputWasPointer || bloodPointerMode
         lastInputWasPointer = false
         blurredSinceInput = false
@@ -1321,7 +1338,21 @@ export async function start(opts = {}) {
           send(ev.key, 0, 0)
         }
       }
-      if (e.defaultPrevented || !noMod || e.isComposing) return
+      if (e.defaultPrevented || (!noMod && !altHistory) || e.isComposing) return
+      if (altHistory) {
+        const active = document.activeElement
+        const targetIn = inSurface(e.target)
+        const activeIn = inSurface(active)
+        const ownsKeys = (targetIn || (captureScroll && isRootTarget(e.target)))
+          && (!active || activeIn || (captureScroll && isRootTarget(active)))
+          && (targetIn || !isInteractiveOutside(e.target))
+          && (!active || activeIn || !isInteractiveOutside(active))
+        if (!ownsKeys && !access.contains(e.target) && !accessOverlay.contains(e.target)) { syncKeyMode(); return }
+        e.preventDefault()
+        if (!e.repeat) send(ev.key, keyMods(e), keyCode(e.key))
+        else syncKeyMode()
+        return
+      }
       if (isTextTarget(e.target)) { syncKeyMode(); return }
       if (e.key === 'PageDown' || e.key === 'PageUp') {
         syncKeyMode()
