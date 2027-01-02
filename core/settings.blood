@@ -199,46 +199,52 @@ priv fn zone_note_text(s: Model) -> str {
 }
 
 priv fn draw_settings(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
-    v.col("settings", ui.Box { w: .Fill, h: .Hug, gap: 22.0 }) { mut v =>
-        v.col("set-country", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
-            let name = country_name(s.prefs.country)
-            draw_value_row(mut v, "country", "Country ", if name.is_empty() { "Choose a country " } else { pad(name) }, p, .ToggleCountryPicker)
-            if s.settings_picker is .Country {
-                draw_settings_find(s, mut v, p, "Country name ")
-                let found = matching_countries(s.settings_find)
-                draw_settings_options(mut v, p, found.is_empty()) { mut v =>
-                    for c in found {
-                        draw_settings_option(mut v, "country-${c.code}", pad(c.name), c.code == s.prefs.country, p, .PickCountry { code: c.code.clone() })
+    v.col("settings", ui.Box { w: .Fill, h: .Hug, gap: 14.0 }) { mut v =>
+        draw_panel(mut v, "set-country-panel", p) { mut v =>
+            v.col("set-country", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+                let name = country_name(s.prefs.country)
+                draw_value_row(mut v, "country", "Country ", if name.is_empty() { "Choose a country " } else { pad(name) }, p, .ToggleCountryPicker)
+                if s.settings_picker is .Country {
+                    draw_settings_find(s, mut v, p, "Country name ")
+                    let found = matching_countries(s.settings_find)
+                    draw_settings_options(mut v, p, found.is_empty()) { mut v =>
+                        for c in found {
+                            draw_settings_option(mut v, "country-${c.code}", pad(c.name), c.code == s.prefs.country, p, .PickCountry { code: c.code.clone() })
+                        }
                     }
                 }
+                draw_country_rate(s, mut v, p)
             }
-            draw_country_rate(s, mut v, p)
         }
-        v.col("set-display", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
-            v.row("display-row", ui.Box { w: .Fill, h: .Hug, gap: 4.0, align: .Center }) { mut v =>
-                let lab = v.style(ui.Style { font: ui.Font.sized(14.0, ui.FACE_REGULAR), color: .Some(p.muted) })
-                v.text("display-lab", "Rate display ", lab)
-                v.space()
-                draw_chip(mut v, "display-abs", "Absolute ", s.prefs.display is .Absolute, p, .PickRateDisplay { display: .Absolute })
-                draw_chip(mut v, "display-rel", "Relative to prime ", s.prefs.display is .Relative, p, .PickRateDisplay { display: .Relative })
+        draw_panel(mut v, "set-display-panel", p) { mut v =>
+            v.col("set-display", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+                v.row("display-row", ui.Box { w: .Fill, h: .Hug, gap: 4.0, align: .Center }) { mut v =>
+                    let lab = v.style(ui.Style { font: ui.Font.sized(14.0, ui.FACE_REGULAR), color: .Some(p.muted) })
+                    v.text("display-lab", "Rate display ", lab)
+                    v.space()
+                    draw_chip(mut v, "display-abs", "Absolute ", s.prefs.display is .Absolute, p, .PickRateDisplay { display: .Absolute })
+                    draw_chip(mut v, "display-rel", "Relative to prime ", s.prefs.display is .Relative, p, .PickRateDisplay { display: .Relative })
+                }
+                draw_settings_note(mut v, "display-note", rate_display_note(s), p.muted)
             }
-            draw_settings_note(mut v, "display-note", rate_display_note(s), p.muted)
         }
-        v.col("set-zone", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
-            draw_value_row(mut v, "zone", "Time zone ", zone_value_text(s), p, .ToggleZonePicker)
-            if s.settings_picker is .Zone {
-                draw_settings_find(s, mut v, p, "City or region ")
-                let found = matching_zones(s.settings_find)
-                draw_settings_options(mut v, p, found.is_empty()) { mut v =>
-                    if s.settings_find.trim().is_empty() {
-                        draw_settings_option(mut v, "zone-device", "Use this device's time zone ", s.prefs.time_zone.is_empty(), p, .PickZone { name: "" })
-                    }
-                    for name in found {
-                        draw_settings_option(mut v, "zone-$name", pad(name.replace("_", " ")), name == s.prefs.time_zone, p, .PickZone { name: name.clone() })
+        draw_panel(mut v, "set-zone-panel", p) { mut v =>
+            v.col("set-zone", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+                draw_value_row(mut v, "zone", "Time zone ", zone_value_text(s), p, .ToggleZonePicker)
+                if s.settings_picker is .Zone {
+                    draw_settings_find(s, mut v, p, "City or region ")
+                    let found = matching_zones(s.settings_find)
+                    draw_settings_options(mut v, p, found.is_empty()) { mut v =>
+                        if s.settings_find.trim().is_empty() {
+                            draw_settings_option(mut v, "zone-device", "Use this device's time zone ", s.prefs.time_zone.is_empty(), p, .PickZone { name: "" })
+                        }
+                        for name in found {
+                            draw_settings_option(mut v, "zone-$name", pad(name.replace("_", " ")), name == s.prefs.time_zone, p, .PickZone { name: name.clone() })
+                        }
                     }
                 }
+                draw_settings_note(mut v, "zone-note", zone_note_text(s), p.muted)
             }
-            draw_settings_note(mut v, "zone-note", zone_note_text(s), p.muted)
         }
     }
 }
