@@ -213,23 +213,18 @@ priv fn draw_mock_sidebar_toggle(s: Mock, mut v: ui.View<MockMsg>, p: serumui.Pa
     let label = if s.sidebar_open { "Collapse sidebar " } else { "Expand sidebar " }
     let hit = v.style(ui.Style {
         bg: .Some(ui.Color.clear())
-        hover_bg: .Some(p.text.with_alpha(0.07))
+        hover_bg: .Some(p.selected)
         pressed_bg: .Some(p.text.with_alpha(0.14))
-        radius: 6.0
+        radius: 8.0
     })
+    let ink = p.muted
+    let open = s.sidebar_open
     v.stack("rail-toggle", ui.Box { w: .Fixed { pt: 26.0 }, h: .Fixed { pt: 26.0 } }) { mut v =>
         v.button_box("action", label, .Fill, .Fill, hit, .ToggleSidebar)
-        v.col("glyph", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(6.0), align: .Center, justify: .Center }) { mut v =>
+        v.col("glyph", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
             v.decorative()
-            let frame = v.style(ui.Style {
-                border: .Some(p.muted)
-                border_w: 1.0
-                radius: 2.0
-            })
-            v.row("panel", ui.Box { w: .Fixed { pt: 14.0 }, h: .Fixed { pt: 12.0 }, style: frame }) { mut v =>
-                let pane = v.style(ui.Style { bg: .Some(p.muted) })
-                v.rect("left", ui.Box { w: .Fixed { pt: 4.0 }, h: .Fill, style: pane })
-                v.spacer("right", .Fill, .Fill)
+            v.canvas_static("panel", ui.Size { w: 16.0, h: 16.0 }) { mut c =>
+                paint_sidebar_glyph(mut c, ink, open)
             }
         }
     }
