@@ -40,6 +40,18 @@ priv struct StartedRow {
     priv started: i64
 }
 
+@derive(sql.Row)
+priv struct SettingsRow {
+    priv country: str
+    priv rate_country: str
+    priv rate_bps: Option<i64>
+    priv rate_source: str
+    priv rate_as_of: str
+    priv rate_checked_at: i64
+    priv rate_display: str
+    priv time_zone: str
+}
+
 pub fn ensure_schema() needs { sql.Db } fails { sql.Error } {
     sql.exec_script("""
         CREATE TABLE IF NOT EXISTS accounts (
@@ -72,6 +84,33 @@ pub fn ensure_schema() needs { sql.Db } fails { sql.Error } {
         );
     """)?
     migrate_entry_status()?
+    migrate_settings()?
+}
+
+priv fn migrate_settings() needs { sql.Db } fails { sql.Error } {
+    let row = sql.query_opt<SqlRow>(
+        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'settings'",
+        [],
+    )?
+    if row is .Some(found) {
+        if found.sql.contains("time_zone") { return }
+    }
+    sql.tx_write({ tx =>
+        provide { sql.InTx(tx.id()) } {
+            for column in [
+                "country TEXT NOT NULL DEFAULT ''",
+                "rate_country TEXT NOT NULL DEFAULT ''",
+                "rate_bps INTEGER",
+                "rate_source TEXT NOT NULL DEFAULT ''",
+                "rate_as_of TEXT NOT NULL DEFAULT ''",
+                "rate_checked_at INTEGER NOT NULL DEFAULT 0",
+                "rate_display TEXT NOT NULL DEFAULT 'Absolute'",
+                "time_zone TEXT NOT NULL DEFAULT ''",
+            ] {
+                let _ = sql.exec("ALTER TABLE settings ADD COLUMN $column", [])?
+            }
+        }
+    })?
 }
 
 priv fn migrate_entry_status() needs { sql.Db } fails { sql.Error } {
@@ -241,6 +280,61 @@ pub fn save_started(started: i64) needs { sql.Db } fails { sql.Error } {
     )?
 }
 
+/// Loads country, rate, display, and time zone. `rate_checked_at` is UTC Unix seconds.
+pub fn load_settings() -> blood_money.Settings needs { sql.Db } fails { sql.Error } {
+    ensure_schema()?
+    let row = sql.query_opt<SettingsRow>(
+        "SELECT country, rate_country, rate_bps, rate_source, rate_as_of, rate_checked_at, rate_display, time_zone FROM settings WHERE id = 1",
+        [],
+    )?
+    let .Some(r) = row else { return blood_money.Settings {} }
+    let prefs = blood_money.Settings {
+        country: r.country.clone()
+        display: if r.rate_display == "Relative" { .Relative } else { .Absolute }
+        time_zone: r.time_zone.clone()
+    }
+    if !r.rate_country.is_empty() {
+        prefs.rate = .Some(blood_money.CountryRate {
+            country: r.rate_country.clone()
+            bps: r.rate_bps
+            source: blood_money.rate_source_from_code(r.rate_source)
+            as_of: r.rate_as_of.clone()
+            checked_at: r.rate_checked_at
+        })
+    }
+    prefs
+}
+
+pub fn save_settings(prefs: blood_money.Settings) needs { sql.Db } fails { sql.Error } {
+    ensure_schema()?
+    let country = ""
+    let bps = sql.null()
+    let source = ""
+    let as_of = ""
+    let checked_at: i64 = 0
+    if prefs.rate is .Some(rate) {
+        country = rate.country.clone()
+        if rate.bps is .Some(value) { bps = sql.int(value) }
+        source = blood_money.rate_source_code(rate.source)
+        as_of = rate.as_of.clone()
+        checked_at = rate.checked_at
+    }
+    let display = if prefs.display is .Relative { "Relative" } else { "Absolute" }
+    let _ = sql.exec(
+        "INSERT INTO settings(id, started, country, rate_country, rate_bps, rate_source, rate_as_of, rate_checked_at, rate_display, time_zone) VALUES(1, 0, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET country = excluded.country, rate_country = excluded.rate_country, rate_bps = excluded.rate_bps, rate_source = excluded.rate_source, rate_as_of = excluded.rate_as_of, rate_checked_at = excluded.rate_checked_at, rate_display = excluded.rate_display, time_zone = excluded.time_zone",
+        [
+            sql.text(prefs.country),
+            sql.text(country),
+            move bps,
+            sql.text(source),
+            sql.text(as_of),
+            sql.int(checked_at),
+            sql.text(display),
+            sql.text(prefs.time_zone),
+        ],
+    )?
+}
+
 pub fn default_ledger_path() -> str needs { std.sys.Env } {
     if std.sys.Env.var_non_empty("BLOOD_MONEY_DB") is .Some(path) { return path }
     if std.sys.Env.var_non_empty("XDG_DATA_HOME") is .Some(base) {
@@ -252,6 +346,7 @@ pub fn default_ledger_path() -> str needs { std.sys.Env } {
     "ledger.sqlite"
 }
 
-pub fn today_iso() -> str needs { std.sys.Clock } {
-    std.time.format_date(std.time.utc(std.sys.Clock.wall()).date)
+/// Now as Unix seconds (UTC). Use `local_today` or `timestamp_label` to show it.
+pub fn utc_now() -> i64 needs { std.sys.Clock } {
+    std.sys.Clock.wall().ns / 1_000_000_000
 }

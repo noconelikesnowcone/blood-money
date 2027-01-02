@@ -1,0 +1,170 @@
+/// Country benchmark rates: where to look them up, how to read the replies, and how to show an
+/// account rate against one. Pure. The native app does the network call in `rate_lookup.blood`.
+namespace blood_money
+
+@derive(Copy, Eq, Show)
+pub enum RateDisplay { Absolute, Relative }
+
+@derive(Copy, Eq, Show)
+pub enum RateSource { Fred, BankOfCanada, WorldBank }
+
+@derive(Copy, Eq, Show)
+pub enum RateError { NoValue, Malformed }
+
+/// A published rate in hundredths of a percent. `as_of` is the source's own date, either
+/// `2026-12-14` or a year such as `2025`. It is a plain date, so time zones never apply to it.
+@derive(Eq, Show)
+pub struct RateQuote {
+    pub bps: i64
+    pub as_of: str
+}
+
+priv const MAX_RATE_BPS: i64 = 100_000_000
+
+/// Shows `bps` as `24.99%`, or against a benchmark as `prime + 17.74%`, `prime − 3.00%`, or
+/// `prime`. Without a benchmark the absolute rate is shown whatever `display` says.
+pub fn display_rate(bps: i64, benchmark_bps: Option<i64>, display: RateDisplay) -> str {
+    let .Some(base) = benchmark_bps else { return percent_label(bps) }
+    if display is .Absolute { return percent_label(bps) }
+    if bps == base { return "prime" }
+    let out = if bps > base { "prime + " } else { "prime − " }
+    out.push(percent_label(if bps > base { bps - base } else { base - bps }))
+    out
+}
+
+priv fn percent_label(bps: i64) -> str {
+    let n = if bps < 0 { -bps } else { bps }
+    let out = if bps < 0 { "−" } else { "" }
+    std.text.push_i64(mut out, n / 100)
+    out.push(".")
+    push_two(mut out, n % 100)
+    out.push("%")
+    out
+}
+
+pub fn rate_source(country: str) -> RateSource {
+    match country {
+        "US" => .Fred
+        "CA" => .BankOfCanada
+        _ => .WorldBank
+    }
+}
+
+/// The lookup address. The country code is the only thing in it that depends on the user.
+pub fn rate_url(country: str) -> str {
+    match rate_source(country) {
+        .Fred => "https://fred.stlouisfed.org/graph/fredgraph.csv?id=DPRIME"
+        .BankOfCanada => "https://www.bankofcanada.ca/valet/observations/V80691311/json?recent=1"
+        .WorldBank => "https://api.worldbank.org/v2/country/${country}/indicator/FR.INR.LEND?format=json&mrnev=1"
+    }
+}
+
+pub fn rate_source_name(source: RateSource) -> str {
+    match source {
+        .Fred => "Federal Reserve (FRED)"
+        .BankOfCanada => "Bank of Canada"
+        .WorldBank => "World Bank"
+    }
+}
+
+pub fn rate_source_code(source: RateSource) -> str {
+    match source {
+        .Fred => "FRED"
+        .BankOfCanada => "BankOfCanada"
+        .WorldBank => "WorldBank"
+    }
+}
+
+pub fn rate_source_from_code(code: str) -> RateSource {
+    match code {
+        "FRED" => .Fred
+        "BankOfCanada" => .BankOfCanada
+        _ => .WorldBank
+    }
+}
+
+/// The World Bank publishes lending rates, not prime rates.
+pub fn rate_kind_name(source: RateSource) -> str {
+    if source is .WorldBank { "Published lending rate" } else { "Prime rate" }
+}
+
+pub fn parse_rate(source: RateSource, body: str) -> RateQuote fails { RateError } {
+    match source {
+        .Fred => parse_fred_csv(body)?
+        .BankOfCanada => parse_bank_of_canada(body)?
+        .WorldBank => parse_world_bank(body)?
+    }
+}
+
+/// Reads the newest dated value in a FRED CSV. Days without a value are blank or `.`.
+pub fn parse_fred_csv(body: str) -> RateQuote fails { RateError } {
+    let rows = body.lines()
+    if rows.is_empty() || !rows[0].trim().ends_with(",DPRIME") { fail .Malformed }
+    let n = rows.len()
+    for i in 1..n {
+        let cells = rows[n - i].trim().split(",")
+        if cells.len() != 2 || cells[1].is_empty() || cells[1] == "." { continue }
+        return quote_of(cells[1], cells[0])?
+    }
+    fail .NoValue
+}
+
+/// Reads a Bank of Canada Valet reply for the chartered-bank prime rate.
+pub fn parse_bank_of_canada(body: str) -> RateQuote fails { RateError } {
+    try {
+        let seen = std.json.Cursor.new(body).field("observations")?
+        let .Some(newest) = seen.next_elem()? else { fail RateError.NoValue }
+        let .Some(cell) = newest.opt_field("V80691311")? else { fail RateError.NoValue }
+        let .Some(value) = cell.opt_str("v")? else { fail RateError.NoValue }
+        if value.is_empty() { fail RateError.NoValue }
+        quote_of(value, newest.field("d")?.as_str()?)?
+    } catch {
+        std.json.Bad { .. } => fail .Malformed
+        RateError.NoValue => fail .NoValue
+        RateError.Malformed => fail .Malformed
+    }
+}
+
+/// Reads a World Bank indicator reply. A country without the series has `null` rows, and a code
+/// the World Bank does not know gets message 120. Both mean there is no rate to show.
+pub fn parse_world_bank(body: str) -> RateQuote fails { RateError } {
+    try {
+        let parts = std.json.Cursor.new(body)
+        let .Some(head) = parts.next_elem()? else { fail RateError.Malformed }
+        if head.opt_field("message")? is .Some(notes) {
+            if notes.index(0)?.field("id")?.as_str()? == "120" { fail RateError.NoValue }
+            fail RateError.Malformed
+        }
+        let .Some(rows) = parts.next_elem()? else { fail RateError.Malformed }
+        if rows.kind()? is .Null { fail RateError.NoValue }
+        let .Some(row) = rows.next_elem()? else { fail RateError.NoValue }
+        let value = row.field("value")?
+        if value.kind()? is .Null { fail RateError.NoValue }
+        let raw = value.raw()?
+        let digits = std.text.from_utf8_slice(raw) catch { std.Malformed { .. } => fail RateError.Malformed }
+        quote_of(digits, row.field("date")?.as_str()?)?
+    } catch {
+        std.json.Bad { .. } => fail .Malformed
+        RateError.NoValue => fail .NoValue
+        RateError.Malformed => fail .Malformed
+    }
+}
+
+priv fn quote_of(percent: str, as_of: str) -> RateQuote fails { RateError } {
+    let exact = decimal.Decimal.parse(percent.trim()) catch {
+        std.Malformed { .. } => fail .Malformed
+        std.Overflow {} => fail .Malformed
+    }
+    let scaled = exact.mul_rounded(decimal.Decimal.from_i64(100), 0, .HalfEven) catch {
+        decimal.InvalidScale { .. } => fail .Malformed
+        std.Overflow {} => fail .Malformed
+    }
+    let bps = scaled.to_i64_trunc() catch { std.Overflow {} => fail .Malformed }
+    if bps < 0 || bps > MAX_RATE_BPS || !is_rate_date(as_of) { fail .Malformed }
+    RateQuote { bps, as_of: as_of.clone() }
+}
+
+priv fn is_rate_date(text: str) -> bool {
+    if text.len() == 4 { return (std.num.parse_u64(text) ?? 0) > 0 }
+    (try std.time.parse_date(text)).is_ok()
+}

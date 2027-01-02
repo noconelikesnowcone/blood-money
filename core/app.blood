@@ -1,4 +1,4 @@
-/// Blood Money screens: overview, ledger, accounts, and notes.
+/// Blood Money screens: overview, ledger, accounts, and notes. Settings is in `settings.blood`.
 namespace blood_money
 
 @derive(Eq)
@@ -57,6 +57,14 @@ pub enum Msg {
     ToggleSidebar
     PickRow { ix: u64 }
     FocusMoney
+    ToggleCountryPicker
+    ToggleZonePicker
+    SettingsFind { value: str }
+    PickCountry { code: str }
+    PickZone { name: str }
+    PickRateDisplay { display: RateDisplay }
+    CheckRate
+    PollRate
 }
 
 pub struct Model {
@@ -100,6 +108,15 @@ pub struct Model {
     pub from_open: bool = false
     pub to_open: bool = false
     pub locale: str = "en-US"
+    pub prefs: Settings = Settings {}
+    pub prefs_dirty: bool = false
+    pub zone: Zone = utc_zone()
+    pub device_zone: str = ""
+    pub now_unix: i64 = 0
+    pub live_rates: bool = false
+    pub rate_lookup: RateLookup = .Idle
+    pub settings_picker: SettingsPicker = .Closed
+    pub settings_find: str = ""
 }
 
 priv fn open_notes(move text: str) -> (Option<ui.SharedDocument>, Option<ui.authority.Owner>) {
@@ -357,6 +374,7 @@ priv fn draw_live_studio(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
                     1 => draw_ledger(s, mut v, p)
                     2 => draw_accounts(s, mut v, p)
                     3 => draw_notes(s, mut v, p)
+                    4 => draw_settings(s, mut v, p)
                     _ => draw_live_studio_overview(s, mut v, p)
                 }
             }
@@ -377,8 +395,8 @@ priv fn draw_live_studio_rail(s: Model, mut v: ui.View<Msg>, p: serumui.Palette,
                 v.text("rail-brand", "Blood Money ", brand_st)
             }
         }
-        let labels = ["Overview ", "Ledger ", "Accounts ", "Notes "]
-        for i in 0..4 {
+        let labels = ["Overview ", "Ledger ", "Accounts ", "Notes ", "Settings "]
+        for i in 0..5 {
             draw_rail_item(mut v, "rail-${i}", if s.sidebar_open { labels[i] } else { "${i + 1} " }, s.tab == i, p, .Tab { ix: i })
         }
     }
@@ -457,12 +475,13 @@ priv fn draw_live_desk(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
             1 => draw_ledger(s, mut v, p)
             2 => draw_accounts(s, mut v, p)
             3 => draw_notes(s, mut v, p)
+            4 => draw_settings(s, mut v, p)
             _ => draw_live_desk_overview(s, mut v, p)
         }
     }
     v.row("desk-dock", ui.Box { w: .Fill, h: .Hug, gap: 4.0, align: .Center }) { mut v =>
-        let labels = ["Overview ", "Ledger ", "Accounts ", "Notes "]
-        for i in 0..4 {
+        let labels = ["Overview ", "Ledger ", "Accounts ", "Notes ", "Settings "]
+        for i in 0..5 {
             draw_rail_item(mut v, "desk-tab-${i}", labels[i], s.tab == i, p, .Tab { ix: i })
         }
     }
@@ -470,8 +489,8 @@ priv fn draw_live_desk(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
 
 priv fn draw_desk_tabs(s: Model, mut v: ui.View<Msg>, p: serumui.Palette) {
     v.row("desk-nav", ui.Box { w: .Fill, h: .Hug, gap: 4.0, align: .Center }) { mut v =>
-        let labels = ["Overview ", "Ledger ", "Accounts ", "Notes "]
-        for i in 0..4 {
+        let labels = ["Overview ", "Ledger ", "Accounts ", "Notes ", "Settings "]
+        for i in 0..5 {
             draw_rail_item(mut v, "desk-nav-${i}", labels[i], s.tab == i, p, .Tab { ix: i })
         }
     }
@@ -500,6 +519,7 @@ priv fn tab_title(tab: u64) -> str {
         1 => "Ledger "
         2 => "Accounts "
         3 => "Notes "
+        4 => "Settings "
         _ => "Overview "
     }
 }
@@ -1185,6 +1205,7 @@ pub fn apply(mut s: Model, move msg: Msg) {
             s.tab = ix
             s.selected_row = 0
             s.void_armed = 0
+            close_settings_picker(mut s)
         }
         .Kind { ix } => {
             s.kind_ix = ix
@@ -1313,6 +1334,15 @@ pub fn apply(mut s: Model, move msg: Msg) {
             s.void_armed = 0
         }
         .FocusMoney => {}
+        .ToggleCountryPicker => toggle_settings_picker(mut s, .Country)
+        .ToggleZonePicker => toggle_settings_picker(mut s, .Zone)
+        .SettingsFind { value } => s.settings_find = value
+        .PickCountry { code } => pick_country(mut s, code)
+        .PickZone { name } => pick_zone(mut s, name)
+        .PickRateDisplay { display } => pick_rate_display(mut s, display)
+        .CheckRate => want_rate(mut s)
+        // The native window handles this one, because only it can have a lookup running.
+        .PollRate => {}
         .Void { id } => {
             if void_entry(mut s.ledger, id) {
                 s.sample = false
@@ -1559,7 +1589,8 @@ priv fn open_edit_dialog(mut s: Model, id: i64) {
     s.payee = e.payee.clone()
     s.category = e.category.clone()
     s.note = e.note.clone()
-    s.date = clamp_entry_date(e.occurred_on, s.today)
+    // Keep the stored day as is, even if a zone change has moved today to before it.
+    s.date = e.occurred_on.clone()
     s.cal = strip_end_for(s.date, s.today)
     s.date_picker_open = false
     s.amount_open = false
@@ -1646,7 +1677,8 @@ priv fn save_entry(mut s: Model) {
             return
         }
     }
-    if date_after(std.time.format_date(occurred), s.today, s.today) {
+    let unchanged = if entry_by_id(s.ledger, s.edit_id) is .Some(e) { e.occurred_on == s.date } else { false }
+    if !unchanged && date_after(std.time.format_date(occurred), s.today, s.today) {
         s.error = "Pick today or an earlier date."
         return
     }

@@ -34,6 +34,17 @@ fn load_or_setup(today: str) -> blood_money.Model needs { sql.Db } fails { sql.E
     blood_money.boot(today, move ledger, started == 2)
 }
 
+/// Opens the ledger with the saved settings, so `today` is already the local day.
+fn load_model(device_zone: str, now: i64) -> blood_money.Model needs { sql.Db } fails { sql.Error } {
+    let prefs = load_settings()?
+    let zone = blood_money.resolve_zone(prefs.time_zone, device_zone)
+    let model = load_or_setup(blood_money.local_today(zone, now))?
+    blood_money.adopt_settings(mut model, move prefs, device_zone)
+    blood_money.set_now(mut model, now)
+    model.live_rates = true
+    model
+}
+
 fn ensure_ledger_dir(path: str) needs { std.sys.Fs, std.sys.Stdio } {
     let parent = std.path.parent(path) catch {
         std.NotFound {} => return
@@ -47,13 +58,24 @@ fn ensure_ledger_dir(path: str) needs { std.sys.Fs, std.sys.Stdio } {
     }
 }
 
+/// Starts a wanted lookup, or collects the answer to the one that is running.
+fn step_rate_lookup(mut s: blood_money.Model, mut cmds: ui.Cmds<blood_money.Msg>, asked: std.sync.Channel<str>, answered: std.sync.Channel<RateAnswer>) needs { std.sys.Clock } {
+    while answered.try_recv() is .Ok(answer) {
+        blood_money.finish_rate_lookup(mut s, answer.country, move answer.outcome, utc_now())
+    }
+    if s.rate_lookup is .Wanted {
+        if asked.try_send(s.prefs.country.clone()) is .Ok(_) { s.rate_lookup = .Loading }
+    }
+    if s.rate_lookup is .Wanted | .Loading { cmds.after(std.time.millis(150), .PollRate) }
+}
+
 pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Random } {
     provide { ui.WindowHost } {
         let path = default_ledger_path()
         ensure_ledger_dir(path)
-        let today = today_iso()
+        let device_zone = device_zone_name()
         provide { sql.sqlite.Open(path, .{ trusted: true }) } {
-            let model = load_or_setup(today) catch {
+            let model = load_model(device_zone, utc_now()) catch {
                 err => {
                     std.sys.Stdio.eprintln("Blood Money could not open the ledger.")
                     std.sys.Stdio.eprintln(std.text.show(err))
@@ -61,29 +83,59 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Cloc
                 }
             }
             model.locale = host_locale()
-            ui.app.run("Blood Money", 920.0, 860.0, move model, draw_window, { mut s, move msg, mut cmds =>
-                let open_sheet = blood_money.opens_money_sheet(msg)
-                let take_focus = blood_money.live_pad_msg(msg)
-                blood_money.apply(mut s, move msg)
-                if s.dirty {
-                    persist(s) catch {
-                        err => {
-                            s.error = "Could not write the ledger file."
-                            std.sys.Stdio.eprintln(std.text.show(err))
-                            return
+            let asked = std.sync.Channel.new<str>(8)
+            let answered = std.sync.Channel.new<RateAnswer>(8)
+            let code: u8 = 0
+            provide { std.tasks.PoolTasks } {
+                scope {
+                    let worker = fork {
+                        provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, tls.Unaudited, http.ClientFetch(rate_fetch_config()) } { serve_rate_lookups(asked, answered) }
+                    }
+                    code = ui.app.run("Blood Money", 920.0, 860.0, move model, draw_window, { mut s, move msg, mut cmds =>
+                        blood_money.set_now(mut s, utc_now())
+                        let polling = msg is .PollRate
+                        let open_sheet = blood_money.opens_money_sheet(msg)
+                        let take_focus = blood_money.live_pad_msg(msg)
+                        if !polling { blood_money.apply(mut s, move msg) }
+                        if polling || s.rate_lookup is .Wanted {
+                            step_rate_lookup(mut s, mut cmds, asked, answered)
                         }
-                    }
-                    s.dirty = false
+                        if s.prefs_dirty {
+                            save_settings(s.prefs) catch {
+                                err => {
+                                    s.error = "Could not write the settings."
+                                    std.sys.Stdio.eprintln(std.text.show(err))
+                                    return
+                                }
+                            }
+                            s.prefs_dirty = false
+                        }
+                        if s.dirty {
+                            persist(s) catch {
+                                err => {
+                                    s.error = "Could not write the ledger file."
+                                    std.sys.Stdio.eprintln(std.text.show(err))
+                                    return
+                                }
+                            }
+                            s.dirty = false
+                        }
+                        if open_sheet {
+                            cmds.send(.FocusMoney)
+                        }
+                        if take_focus {
+                            if blood_money.money_focus(s) is .Some(id) {
+                                cmds.focus(id)
+                            }
+                        }
+                    })
+                    std.sync.Channel.close(asked)
+                    std.tasks.Task.cancel(move worker)
                 }
-                if open_sheet {
-                    cmds.send(.FocusMoney)
-                }
-                if take_focus {
-                    if blood_money.money_focus(s) is .Some(id) {
-                        cmds.focus(id)
-                    }
-                }
-            })
+            }
+            std.sync.Channel.release(move asked)
+            std.sync.Channel.release(move answered)
+            code
         } catch {
             err => {
                 std.sys.Stdio.eprintln("Blood Money could not open the ledger.")
